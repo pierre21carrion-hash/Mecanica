@@ -79,6 +79,14 @@ async function open(role,width,path) {
 try {
   const guest=await open(null,390,'');
   await guest.getByText('Selecciona un oficio para consultar sus servicios.').waitFor();
+  await guest.getByRole('link',{name:'Ver servicios',exact:true}).click();
+  assert.equal(await guest.evaluate(()=>document.activeElement.id),'servicios');
+  await guest.getByRole('button',{name:'Comparar propuestas',exact:true}).click();
+  assert(await guest.locator('[name=mode][value=cotizacion]').isChecked());
+  await guest.getByRole('link',{name:'Cómo funciona',exact:true}).click();
+  assert.equal(await guest.evaluate(()=>document.activeElement.id),'como-funciona');
+  await guest.getByText('¿Puedo pedir asistencia sin cuenta?').click();
+  await guest.getByText('Sí, para emergencias. Recibirás un enlace privado de seguimiento.').waitFor();
   await guest.getByRole('searchbox').fill('plomería');
   await guest.getByRole('button',{name:'Buscar',exact:true}).click();
   await guest.getByRole('heading',{name:'Resultados para plomería'}).waitFor();

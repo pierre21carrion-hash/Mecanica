@@ -8,6 +8,8 @@ Marketplace de oficios y servicios profesionales a domicilio en el Distrito Metr
 
 HTML, CSS y JavaScript sirven el catálogo, el espacio de cuenta y operaciones. Node.js empaqueta el sitio para Vercel. `/api/orders` conserva el contrato de creación y delega precios, descuentos, permisos y reservas a PostgreSQL. Supabase Auth identifica la cuenta. RLS controla filas y archivos. Realtime notifica cambios en pedidos y actividad.
 
+La portada pública adapta la estructura visual de [Autofix, de codewithsadee](https://github.com/codewithsadee/autofix/tree/5e3d48052a9298d1664bea02e9f129e7fa77b9d6), con los textos, la fotografía y los flujos de A Punto.
+
 | Rol | Pantalla y alcance |
 | --- | --- |
 | Invitado | `/` para buscar, consultar perfiles y pedir una emergencia. El seguimiento requiere referencia y clave privada. |

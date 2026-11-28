@@ -41,6 +41,7 @@ const summaryRow = (key, value) => `<div><dt>${esc(key)}</dt><dd>${esc(value)}</
 
 function display(newView, html, { focus = true } = {}) {
   view = newView;
+  customerApp.dataset.view = newView;
   customerApp.innerHTML = html;
   for (const item of document.querySelectorAll('#nav [data-action]')) {
     const current = item.dataset.action === newView || item.dataset.action === 'account' && newView === 'orders';
@@ -56,7 +57,7 @@ function display(newView, html, { focus = true } = {}) {
   }
 }
 
-function showHome(options) {
+function homeCatalog() {
   const list = catalogState === 'loaded' ? categories : defaultCategories;
   const note = catalogState === 'error'
     ? '<p class="notice error" role="alert">El catálogo no está disponible. Intenta cargarlo de nuevo.</p>' + button('Recargar catálogo', 'reload')
@@ -64,52 +65,89 @@ function showHome(options) {
       ? '<p class="note" role="status">Cargando el catálogo…</p>'
       : list.length ? '<p class="note">Selecciona un oficio para consultar sus servicios.</p>'
         : '<p class="notice">No hay servicios disponibles por el momento.</p>';
-  display('home', `
-    <section class="customer-hero" aria-labelledby="customer-title">
-      <div class="hero-copy">
-        <p class="hero-location">${ico('pin')} Quito, Ecuador</p>
-        <h1 id="customer-title">Servicios a domicilio</h1>
-        <p>Elige un oficio, consulta el precio estimado y solicita asistencia urgente o agenda una visita.</p>
-        <div class="actions">
-          ${button('Agendar servicio', 'schedule', 'primary', 'cal')}
-          ${button('Pedir asistencia urgente', 'emergency', 'danger', 'alert')}
-          ${button('Comparar propuestas', 'quote-request', 'secondary')}
-        </div>
-      </div>
-      <div class="hero-visual">
-        <img src="hero.jpg" width="1000" height="666" alt="" fetchpriority="high">
-      </div>
-    </section>
-    <section class="customer-services" aria-labelledby="services-title">
-      <h2 id="services-title">¿En qué podemos ayudarte?</h2>
-      <form class="market-search" data-form="search"><label class="field"><span>Busca un oficio o servicio</span>
-        <input name="search" type="search" placeholder="Ej. plomería, WiFi o arquitectura" required></label>
-        <button class="btn primary" type="submit">Buscar</button></form>
-      ${note}
-      ${Object.entries(Object.groupBy(list, category => category.sector_group || 'Servicios en Quito')).map(([group,categories]) =>
+  return `${note}
+      ${Object.entries(Object.groupBy(list, category => category.sector_group || 'Servicios en Quito')).map(([group, items]) =>
         `<section class="market-category-section"><h3>${esc(group)}</h3><div class="customer-category-grid">
-        ${categories.map(category => `
-          <button type="button" class="customer-category" data-action="category" data-id="${esc(category.id)}">
+        ${items.map(category => `
+          <button type="button" class="customer-category" data-action="category" data-id="${esc(category.id)}" ${catalogState !== 'loaded' ? 'disabled' : ''}>
             <span class="customer-category-mark">${ico(categoryIcons[category.id] || 'box')}${ico('chev')}</span>
             <strong>${esc(category.name)}</strong>
             ${category.description ? `<span class="note">${esc(category.description)}</span>` : ''}
           </button>`).join('')}
-      </div></section>`).join('')}
+      </div></section>`).join('')}`;
+}
+
+function updateHomeCatalog() {
+  if (view !== 'home') return;
+  $('#home-catalog').innerHTML = homeCatalog();
+  $('.customer-search button').disabled = catalogState !== 'loaded';
+}
+
+function showHome(options) {
+  display('home', `
+    <section class="customer-hero" aria-labelledby="customer-title">
+      <div class="hero-visual">
+        <img src="hero.jpg" width="1000" height="666" alt="" fetchpriority="high">
+      </div>
+      <div class="shell hero-inner">
+        <div class="hero-copy">
+          <p class="hero-location">Quito, Ecuador</p>
+          <h1 id="customer-title">Servicios a <span>domicilio</span></h1>
+          <p class="hero-description">Encuentra profesionales para tu hogar, tu vehículo o tu negocio. Agenda una visita o pide ayuda urgente.</p>
+          <div class="actions">
+            <a class="btn customer-cta" href="#servicios" data-action="home-section">Ver servicios ${ico('chev')}</a>
+            ${button('Pedir asistencia urgente', 'emergency', 'danger', 'alert')}
+          </div>
+          ${button('Agendar servicio', 'schedule', 'ghost hero-schedule', 'cal')}
+        </div>
+      </div>
     </section>
-    <section class="market-home-info">
-      <article class="panel"><h2>Cómo funciona</h2><p>Busca un oficio, elige una cita o compara propuestas. Sigue el pedido y coordina los detalles en tu espacio.</p>
-        <details><summary>¿Puedo pedir asistencia sin cuenta?</summary><p>Sí, para emergencias. Recibirás un enlace privado de seguimiento.</p></details>
-        <details><summary>¿Cómo se define el precio?</summary><p>El catálogo muestra rangos referenciales. Los ajustes requieren tu aprobación.</p></details>
-      </article>
-      <article class="panel"><h2>Trabaja con nosotros</h2><p>Registra tu oficio, experiencia y cobertura en Quito. Operaciones revisará tu solicitud.</p>
-        <a href="workspace.html?tab=alta" class="btn secondary">Postular como profesional</a></article>
+    <section class="shell customer-services" aria-labelledby="servicios">
+      <h2 id="servicios" tabindex="-1">¿En qué podemos ayudarte?</h2>
+      <form class="customer-search" role="search" data-form="search">
+        <label class="field"><span>Busca un oficio o servicio</span>
+          <input name="search" type="search" placeholder="Ej. plomería, WiFi o arquitectura" required></label>
+        <button class="btn customer-cta" type="submit" ${catalogState !== 'loaded' ? 'disabled' : ''}>Buscar</button>
+      </form>
+      <div id="home-catalog">${homeCatalog()}</div>
+    </section>
+    <section class="customer-guide" aria-labelledby="como-funciona">
+      <div class="shell customer-guide-inner">
+        <div>
+          <h2 id="como-funciona" tabindex="-1">Cómo funciona</h2>
+          <ol class="customer-steps">
+            <li>Busca el oficio que necesitas.</li>
+            <li>Agenda una visita o compara propuestas.</li>
+            <li>Coordina y sigue el pedido desde tu espacio.</li>
+          </ol>
+        </div>
+        <div class="customer-questions">
+          <h3>Preguntas frecuentes</h3>
+          <details><summary>¿Puedo pedir asistencia sin cuenta?</summary><p>Sí, para emergencias. Recibirás un enlace privado de seguimiento.</p></details>
+          <details><summary>¿Cómo se define el precio?</summary><p>El catálogo muestra rangos referenciales. Los ajustes requieren tu aprobación.</p></details>
+        </div>
+      </div>
+    </section>
+    <section class="shell customer-join" aria-labelledby="customer-join-title">
+      <div>
+        <h2 id="customer-join-title">Trabaja con nosotros</h2>
+        <p>Registra tu oficio, experiencia y cobertura en Quito. Revisaremos tu solicitud.</p>
+      </div>
+      <a href="workspace.html?tab=alta" class="btn customer-cta">Postular como profesional ${ico('chev')}</a>
     </section>`, options);
+}
+
+function openHomeSection(hash) {
+  if (view !== 'home') showHome({ focus: false });
+  const heading = document.getElementById(hash.slice(1));
+  heading?.focus({ preventScroll: true });
+  heading?.scrollIntoView({ block: 'start' });
 }
 
 async function loadCatalog() {
   if (!await ready) {
     catalogState = 'error';
-    if (view === 'home') showHome({ focus: false });
+    updateHomeCatalog();
     return;
   }
   const [groupResult, serviceResult, zoneResult] = await Promise.all([
@@ -130,7 +168,7 @@ async function loadCatalog() {
     categories.sort((a, b) => position(a) - position(b));
     catalogState = 'loaded';
   }
-  if (view === 'home') showHome({ focus: false });
+  updateHomeCatalog();
 }
 
 function begin(mode, categoryId = '', { serviceId = '', providerId = '', address = '', zone = '' } = {}) {
@@ -792,12 +830,14 @@ function back() {
 document.addEventListener('click', event => {
   const control = event.target.closest('[data-action]');
   if (!control) return;
-  event.preventDefault();
   const action = control.dataset.action;
+  if (action === 'home-section' && (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)) return;
+  event.preventDefault();
   if (draft?.busy && draft.quote && view === 'request') return;
   switch (action) {
     case 'home': showHome(); break;
-    case 'reload': catalogState = 'loading'; showHome({ focus: false }); loadCatalog(); break;
+    case 'home-section': openHomeSection(control.hash); break;
+    case 'reload': catalogState = 'loading'; updateHomeCatalog(); loadCatalog(); break;
     case 'schedule': begin('agendado'); break;
     case 'quote-request': begin('cotizacion'); break;
     case 'emergency': begin('emergencia'); break;
@@ -922,6 +962,7 @@ async function startCustomer() {
     showTracking(ref, token);
   } else {
     showHome({ focus: false });
+    if (['#servicios', '#como-funciona'].includes(location.hash)) openHomeSection(location.hash);
   }
   const client = await ready;
   if (client) {
