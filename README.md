@@ -1,6 +1,22 @@
 # A Punto · Servicios a domicilio en Quito
 
-Prototipo de Auto Asistencia para agendar visitas o pedir asistencia urgente de mecánica, detailing, plomería, electricidad y contratistas. El cliente usa `/` y el equipo de operaciones usa `/admin.html`.
+Marketplace de oficios y servicios profesionales a domicilio en el Distrito Metropolitano de Quito. Evoluciona el prototipo Auto Asistencia e incluye reserva directa, propuestas comparables, emergencias, visitas técnicas y proyectos. El catálogo inicial reúne 41 oficios y 169 servicios de vehículos, hogar, construcción, técnicos especializados, tecnología y consultoría.
+
+**Pagos: fuera del alcance de esta fase**. Los importes, comisiones y ganancias son estimaciones. Operaciones mantiene las banderas de cobro interno/manual y el cliente coordina el pago con el profesional.
+
+## Arquitectura y accesos
+
+HTML, CSS y JavaScript sirven el catálogo, el espacio de cuenta y operaciones. Node.js empaqueta el sitio para Vercel. `/api/orders` conserva el contrato de creación y delega precios, descuentos, permisos y reservas a PostgreSQL. Supabase Auth identifica la cuenta. RLS controla filas y archivos. Realtime notifica cambios en pedidos y actividad.
+
+| Rol | Pantalla y alcance |
+| --- | --- |
+| Invitado | `/` para buscar, consultar perfiles y pedir una emergencia. El seguimiento requiere referencia y clave privada. |
+| Cliente | `/workspace.html` para pedidos propios, propuestas, chat, extras, reseñas, soporte y datos guardados. |
+| Profesional | `/workspace.html` para solicitudes de su oficio, agenda, tarifas, portafolio, equipos e importes estimados. |
+| Staff | `/admin.html` para cola, asignaciones, estados internos, indicadores, soporte y moderación. |
+| Admin | `/admin.html` con catálogo, verificación, zonas, políticas, cupones y liquidación interna, además de las funciones de staff. |
+
+[`market_activity`](supabase/migrations/20261127000003_operaciones_marketplace.sql) agrupa actividades por tipo, titular, destinatario y pedido. Las acciones pasan por `market_action`, que valida el rol, el pedido, el estado y la clave de idempotencia. Los archivos se guardan en el bucket privado `market-media`. Las fotos publicadas del portafolio pueden abrirse con enlaces temporales, y los documentos de verificación requieren acceso del titular o de operaciones.
 
 ## Arranque local con Supabase
 
@@ -46,7 +62,7 @@ Prototipo de Auto Asistencia para agendar visitas o pedir asistencia urgente de 
 
 ### Base vacía
 
-1. En un proyecto Supabase de pruebas, ejecuta [supabase.sql](supabase.sql) una vez desde SQL Editor. Contiene las mismas dos migraciones, en orden. Como alternativa, con la CLI inicializada, enlaza el proyecto de pruebas y ejecuta `supabase db push` para registrar las migraciones. Elige un solo método. [Flujo oficial de migraciones](https://supabase.com/docs/guides/deployment/database-migrations).
+1. En un proyecto Supabase de pruebas, ejecuta [supabase.sql](supabase.sql) una vez desde SQL Editor. Contiene todas las migraciones, en orden. Como alternativa, con la CLI inicializada, enlaza el proyecto de pruebas y ejecuta `supabase db push` para registrar las migraciones. Elige un solo método. [Flujo oficial de migraciones](https://supabase.com/docs/guides/deployment/database-migrations).
 2. Verifica que el Data API esté habilitado y exponga `public`. Conserva `market_private` fuera de las listas de esquemas expuestos y rutas de búsqueda adicionales. El SQL incluye permisos explícitos y añade `public.orders` a la publicación `supabase_realtime`.
 3. En **Authentication → URL Configuration**, define como **Site URL** el dominio del sitio. Agrega URLs completas para la raíz y `/restablecer.html` de cada entorno autorizado. Para desarrollo con este proyecto, agrega `http://127.0.0.1:3000/` y `http://127.0.0.1:3000/restablecer.html`. El flujo de invitado acepta emergencias mediante la clave pública. Mantén desactivado **Anonymous Sign-Ins** en Supabase Auth para reservar las citas a cuentas registradas.
 4. En Vercel, selecciona **Other** y la carpeta raíz del proyecto. Define `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPPORT_WHATSAPP` y `DEFAULT_COMMISSION_PERCENT` por entorno. Apunta Preview a una base de pruebas. `vercel.json` construye y sirve `dist`, y monta `/api/orders` en Node.js. Para publicar desde el repositorio de GitHub, aplica los cambios a una rama de ese repositorio y despliega un Preview antes de promoverlo. [Configuración de compilación en Vercel](https://vercel.com/docs/builds/configure-a-build).
@@ -55,7 +71,7 @@ Prototipo de Auto Asistencia para agendar visitas o pedir asistencia urgente de 
 ### Base existente de Auto Asistencia
 
 1. Respalda la base y practica la actualización en una copia. Verifica filas y precios de `profiles`, `services` y `orders`, así como cualquier modificación de esquema hecha fuera de los SQL del repositorio.
-2. Prepara el nuevo sitio en Preview con la copia de Supabase. Aplica solo [20261127000001_marketplace.sql](supabase/migrations/20261127000001_marketplace.sql) si ya existen las tablas del esquema original o auditado. Los SQL de `supabase/legacy/` documentan el despliegue anterior. Si usas historial de migraciones de la CLI, coteja `supabase migration list` contra las versiones y objetos realmente aplicados antes de empujar. [Reconciliar el historial de migraciones](https://supabase.com/docs/guides/deployment/database-migrations).
+2. Prepara el nuevo sitio en Preview con la copia de Supabase. Si ya tiene la versión marketplace de A Punto (`20261127000001`), aplica los SQL desde `20261127000002`, en orden. Si todavía tiene el esquema original o auditado de Auto Asistencia, aplica desde [20261127000001_marketplace.sql](supabase/migrations/20261127000001_marketplace.sql), en orden. `supabase/legacy/` conserva las migraciones históricas. Si usas la CLI, coteja `supabase migration list` contra las versiones y objetos realmente aplicados antes de empujar. [Reconciliar el historial de migraciones](https://supabase.com/docs/guides/deployment/database-migrations).
 3. Verifica pedidos antiguos y nuevos en Preview. Para el corte en la base activa, pausa la recepción de pedidos durante la actualización. Aplica la migración y publica de inmediato la versión nueva. Las escrituras directas del sitio anterior pierden acceso al aplicar la migración.
 4. Comprueba emergencias, citas y panel antes de reanudar pedidos. Si el corte falla, conserva las escrituras suspendidas y corrige hacia adelante. Una restauración a partir del respaldo requiere conciliar los pedidos que llegaran después del respaldo.
 
@@ -69,30 +85,62 @@ El valor inicial en PostgreSQL es `18 %`. Para personalizarlo, define `DEFAULT_C
 npm run -s commission:sql
 ```
 
-En el sitio, `config.js` consume solo una lista de valores públicos generados en `dist/runtime-config.js`. Al cotizar, PostgreSQL aplica la comisión del servicio, de la categoría o la global, en ese orden. En la asignación, la comisión específica del profesional tiene prioridad y solo cambia el reparto. El valor guardado en PostgreSQL es la referencia para los pedidos y las liquidaciones.
+En el sitio, `config.js` consume solo valores públicos generados en `dist/runtime-config.js`. Las solicitudes nuevas resuelven la comisión por servicio, categoría y valor global, en ese orden. Las asignaciones y ajustes conservan ese porcentaje. Las solicitudes del contrato anterior conservan su regla histórica de comisión por profesional. El panel **Políticas y comisiones** muestra y permite editar la tasa global.
+
+## Demostración local
+
+Con la pila local iniciada y las migraciones aplicadas, configura `A_PUNTO_DEMO=1` y la URL y clave pública **locales** en `.env.local`. Ejecuta `npm run demo:seed` seguido de `npm run dev`, y abre `/demo.html`. El seed consulta `supabase status`, crea cuentas de prueba con Supabase Auth y aplica `supabase/demo.sql` mediante `psql`. Repetirlo conserva las cuentas y los ejemplos. Se incluyen dos profesionales accesibles, cliente, staff, admin, 45 fichas de profesionales demo, reseñas y 15 pedidos con estados distintos. Las fichas usan iniciales como avatar. Las cuentas de muestra y el selector están pensados para Supabase local.
+
+- **Comparar propuestas.** Selecciona Cliente, abre **Mi espacio** y el pedido `DEMO-003`. Elige una de las propuestas. Cambia a Profesional para continuar el trabajo asignado.
+- **Aprobar materiales.** Abre `DEMO-009` como Cliente y aprueba o rechaza el extra. El importe y la comisión se recalculan en PostgreSQL.
+- **Simular un despacho.** Selecciona Administrador, abre `DEMO-001` en el simulador y avanza hasta **En camino**. Mueve la posición y genera un mensaje. Consulta el mapa y el chat desde la cuenta Cliente.
+- **Mostrar operaciones.** Abre `/admin.html` con Staff o Admin. El selector muestra roles reales de Supabase. El simulador solo admite cuentas admin registradas en el seed y pedidos de muestra.
 
 ## Reglas del prototipo
 
-- **Precio.** Subtotal y total equivalen al precio base más el recargo del catálogo. La tarifa por hora cotiza la primera hora y la duración estimada define la reserva. Operaciones puede ajustar base y recargos antes de autorizar el pago. La comisión se descuenta del total y el profesional recibe el resto. Al enviar una cotización desactualizada, el cliente debe revisar el importe vigente.
-- **Citas.** Se reservan por duración y profesional. El prototipo usa horarios compartidos de lunes a sábado en `America/Guayaquil`, con inicios entre las 08:00 y las 17:00, cierre a las 18:30 y hasta 30 días de anticipación. Se reserva un profesional activo o verificado, y el equipo puede reasignarlo si hay disponibilidad. Los seis equipos iniciales son datos de demostración.
+- **Precio.** Total equivale al importe base vigente, menos el cupón activo, más recargos y extras aceptados. La tarifa por hora cotiza la primera hora y la duración estimada define la reserva. La comisión se descuenta del total. Una cotización desactualizada pide revisar el importe vigente. Cada profesional puede fijar una tarifa base de reserva directa dentro del rango del servicio.
+- **Citas.** Las reservas toman plazas por duración y profesional. La cuadrícula de inicio va de lunes a sábado, entre las 08:00 y las 17:00 de Quito, con cierre a las 18:30 y horizonte de 30 días. El horario semanal y los bloqueos del profesional reducen las plazas ofrecidas. Una recurrencia guarda la frecuencia y reserva la siguiente visita cuando el cliente confirma fecha y hora.
 - **Emergencias.** El invitado registra nombre, teléfono y dirección. El GPS es opcional. La referencia y una clave aleatoria permiten consultar el estado y total sin mostrar la dirección ni el contacto. El servidor limita solicitudes nuevas por teléfono o cuenta en ventanas de 20 minutos.
 - **Pagos.** Los estados son registros operativos. `staff` puede autorizar y `admin` puede registrar la liquidación y el reembolso. La liquidación requiere un pedido completado con profesional asignado. Los ajustes financieros y las reasignaciones se bloquean al autorizar el pago.
 - **Acceso.** Clientes ven sus pedidos. Un profesional vinculado ve sus pedidos asignados y su ficha. `staff` y `admin` ven la cola de operaciones. Solo `admin` edita el catálogo y los profesionales. La gestión de roles se hace desde SQL con acceso de propietario.
+
+## Máquina de estados y matching
+
+`status` conserva los estados del prototipo anterior. `flow_status` guarda el estado detallado. La máquina se aplica al flujo de cliente y profesional, y la RPC anterior conserva las acciones de operaciones compatibles.
+
+| Estado anterior | Estado detallado |
+| --- | --- |
+| `nuevo` | `solicitado`, `buscando_profesional`, `propuestas_recibidas` |
+| `confirmado` | `asignado`, `aceptado` |
+| `en_camino` | `en_camino` |
+| `en_proceso` | `en_sitio`, `en_progreso`, `pendiente_aprobacion_extras` |
+| `completado` | `completado`, `calificado` |
+| `cancelado` | `cancelado`, `rechazado`, `expirado` |
+
+`en_disputa` conserva el último estado operativo mientras se resuelve el caso. La selección de una propuesta cierra las demás. Una emergencia difunde por rondas ordenadas por disponibilidad, acreditación, sector y distancia o calificación. El primer profesional elegible que acepta gana la asignación en una transacción. La bandeja, el espacio del cliente y la consulta privada activan el avance de rondas al vencer una oferta. Si Supabase Cron está habilitado al migrar, `apunto_emergency_rounds` también procesa rondas cada minuto con las pantallas cerradas. Si lo habilitas después, registra el trabajo desde SQL Editor. [Configurar Supabase Cron](https://supabase.com/docs/guides/cron/quickstart)
+
+```sql
+select cron.schedule('apunto_emergency_rounds', '* * * * *', 'select market_private.advance_dispatch_rounds()');
+```
 
 ## Verificación
 
 ```sh
 npm test
 npm run build
+node scripts/sync-sql.mjs --check
 ```
 
 Para ejecutar las pruebas de PostgreSQL en la base local de Supabase ya migrada, copia la URL local de base de datos que muestra `supabase status` y úsala en la terminal. Las pruebas revierten sus datos.
 
 ```sh
 psql -X -v ON_ERROR_STOP=1 'postgresql://postgres:postgres@127.0.0.1:54322/postgres' -f supabase/tests/marketplace.sql
+psql -X -v ON_ERROR_STOP=1 'postgresql://postgres:postgres@127.0.0.1:54322/postgres' -f supabase/tests/marketplace_workflows.sql
 ```
 
-En dos ventanas, completa una emergencia invitada y verifica que aparece en la cola de operaciones. Asigna un profesional, actualiza el estado y consulta con el enlace privado. Después agenda dos visitas que coincidan en hora y confirma que solo se aceptan si caben en profesionales distintos. Comprueba que el cliente autenticado ve únicamente sus pedidos y que una cuenta `staff` carece de acceso de edición al catálogo.
+La prueba de navegador se ejecuta con `node tests/browser-smoke.mjs` después de compilar, con Playwright disponible. `PLAYWRIGHT_MODULE` permite indicar un módulo instalado fuera del proyecto y `BROWSER_CHANNEL` selecciona el navegador (Edge por defecto). La prueba usa respuestas de Auth y Realtime simuladas. Para ejecutar el camino de invitado contra PostgreSQL, usa `APUNTO_BROWSER_PG=1` y apunta las variables `PGHOST`, `PGPORT`, `PGDATABASE` y `PGUSER` a una base local migrada de pruebas. Ese camino registra una emergencia de prueba.
+
+Regenera el archivo acumulado con `npm run sql:sync` al añadir una migración.
 
 ## Antes de producción
 

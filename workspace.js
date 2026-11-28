@@ -29,12 +29,14 @@ async function loadWorkspace() {
   if (refreshing) return;
   refreshing = true;
   try {
-    const [orders, entries, open] = await Promise.all([
+    const [orders, entries, open, rates, rating] = await Promise.all([
       marketRows(ordersQuery()),
       marketRows(sb.from('market_activity').select('*').order('created_at',{ascending:false}).limit(400)),
       model.provider ? rpc('market_opportunities',{}) : [],
+      model.provider ? marketRows(sb.from('provider_service_rates').select('service_id,amount').eq('provider_id',model.provider.id)) : [],
+      rpc('market_my_rating',{}),
     ]);
-    Object.assign(model,{orders,entries,open});
+    Object.assign(model,{orders,entries,open,rates,rating});
     renderWorkspace();
   } catch (error) {
     model.notice = error.message;
@@ -115,7 +117,9 @@ function storagePanel() {
   const create = (kind, label, fields) => workspaceForm(kind,null,marketField('Nombre',marketInput('title','required maxlength="140"'))+fields,label);
   const recent = model.orders.filter(order => order.service);
   return `<div class="market-grid">${Object.entries(entryKinds).map(([kind,title]) => `<section class="panel market-card"><h2>${esc(title)}</h2>
-    ${activityList(workspaceEntries(kind),entry => entryAction('quitar',entry,'Quitar'))}
+    ${activityList(workspaceEntries(kind),entry => entryAction('quitar',entry,'Quitar')+
+      (kind==='recurrente' ? workspaceForm('reservar_recurrencia',null,marketField('Próxima fecha en Quito',marketInput('start','type="datetime-local" required')),
+        'Reservar siguiente visita',{entry_id:entry.id}) : ''))}
     ${kind==='direccion' ? create(kind,'Guardar dirección',marketField('Dirección',marketInput('detail','required maxlength="240"'))+marketField('Sector',marketSelect('zone_id',model.zones.map(zone=>[zone.id,zone.name])))) : ''}
     ${kind==='vehiculo' || kind==='propiedad' ? create(kind,'Guardar',marketField('Detalles',marketInput('detail','required maxlength="240"'))) : ''}
     ${kind==='favorito' ? emptyMarket('Guarda perfiles desde el directorio.') : ''}
@@ -148,6 +152,7 @@ function renderWorkspace() {
   const sections = { pedidos:ordersPanel,guardados:storagePanel,notificaciones:notificationPanel,alta:registrationPanel,
     ...(model.provider && typeof providerSections==='object' ? providerSections : {}) };
   workspace.innerHTML = `<header><p class="note">A Punto · Quito</p><h1>${model.provider ? 'Espacio profesional' : 'Mi espacio'}</h1>
+    ${model.rating != null ? `<p class="note">Tu calificación · ${esc(model.rating)} de 5</p>` : ''}
     <div class="actions"><a href="./" class="btn ghost">Ver catálogo</a>
     ${CONFIG.DEMO ? '<a href="demo.html" class="btn ghost">Modo demo</a>' : ''}
     ${['staff','admin'].includes(model.person.role) ? '<a href="admin.html" class="btn secondary">Operaciones</a>' : ''}
@@ -182,7 +187,10 @@ workspace.addEventListener('submit',async event => {
     if (typeof prepareProviderForm==='function') prepareProviderForm(action,data,payload);
     if (data.get('file')?.size) payload.data.path=form.dataset.uploaded || (form.dataset.uploaded=await uploadMarketMedia(
       data.get('file'),model.person.id,key,action==='documento' ? 'documento' : 'imagen'));
-    await marketAction(action,key,payload,form.dataset.requestId ||= crypto.randomUUID());
+    const requestId=form.dataset.requestId ||= crypto.randomUUID();
+    if (action==='tarifa') await rpc('market_set_rate',{p_service_id:payload.data.service_id,p_amount:payload.amount});
+    else if (action==='reservar_recurrencia') await rpc('market_recurrence',{p_template:payload.entry_id,p_slot:payload.start,p_request_id:requestId});
+    else await marketAction(action,key,payload,requestId);
     model.notice='Cambios guardados.';
     await loadWorkspace();
   } catch (error) {
@@ -221,11 +229,21 @@ async function openWorkspace() {
       model.person.role==='provider' ? marketRows(sb.from('providers').select('*').eq('profile_id',model.person.id).limit(1)) : [],
     ]);
     Object.assign(model,{zones,categories,provider:providers[0] ?? null});
+    if (model.provider) model.providerServices=await marketRows(sb.from('services').select('id,name,mode,request_modes,base_price,price_ceiling')
+      .in('category_id',[model.provider.category_id,...model.provider.secondary_category_ids]).eq('active',true).order('name'));
     await loadWorkspace();
     sb.channel('market-workspace').on('postgres_changes',{event:'*',schema:'public',table:'market_activity'},()=>{
       if (!working && !workspace.contains(document.activeElement)) loadWorkspace();
       else if ($('#workspace-note')) $('#workspace-note').textContent='Hay actividad nueva. Actualiza para verla.';
     }).subscribe();
+    setInterval(()=>{
+      if (working || refreshing || document.hidden) return;
+      for (const order of model.orders.filter(item=>item.flow_status==='buscando_profesional')) {
+        marketAction('actualizar_difusion',order.id,{}).then(()=>{
+          if (!workspace.contains(document.activeElement)) loadWorkspace();
+        }).catch(()=>{});
+      }
+    },20000);
   } catch (error) { workspace.innerHTML=`<h1>Mi espacio</h1><p class="note">${esc(error.message)}</p>`; }
 }
 

@@ -402,8 +402,7 @@
     <article class="panel"><h3>Gestionar pedido</h3>${orderForm(order)}</article>`;
     bindOrderForm(order);
     const audit=$('#ops-audit');
-    marketRows(sb.from('market_activity').select('title,created_at,detail').eq('order_id',order.id)
-      .eq('kind','evento').order('created_at').limit(80))
+    rpc('market_audit_order',{p_order_id:order.id})
       .then(rows=>{audit.innerHTML=marketTimeline(rows);}).catch(error=>{audit.textContent=error.message;});
   }
 

@@ -1,7 +1,7 @@
 'use strict';
 
 const providerTabs = { pedidos:'Mis trabajos', solicitudes:'Solicitudes', agenda:'Agenda', perfil:'Perfil y cobertura',
-  portafolio:'Portafolio', equipo:'Equipos', ganancias:'Ganancias estimadas', notificaciones:'Notificaciones' };
+  portafolio:'Portafolio', equipo:'Equipos', tarifas:'Tarifas', ganancias:'Ganancias estimadas', notificaciones:'Notificaciones' };
 
 function providerInbox() {
   const offers=workspaceEntries('oferta').filter(item=>item.recipient_id===model.person.id && item.state==='pendiente');
@@ -75,6 +75,16 @@ function providerEarnings() {
   }).join('')}</div>`;
 }
 
+function providerRates() {
+  const rows=(model.providerServices ?? []).filter(service=>(service.request_modes ?? [service.mode]).includes('agendado'));
+  return `<div class="market-grid">${rows.map(service=>`<section class="panel market-card"><h2>${esc(service.name)}</h2>
+    <p class="note">Rango ${esc(usd(service.base_price))} – ${esc(usd(service.price_ceiling ?? service.base_price))}</p>
+    ${workspaceForm('tarifa',null,marketField('Mi tarifa base de reserva directa',marketInput('amount',
+      `type="number" required step="0.01" min="${Number(service.base_price)}" max="${Number(service.price_ceiling ?? service.base_price)}"`,
+      model.rates.find(rate=>rate.service_id===service.id)?.amount ?? service.base_price)),'Guardar tarifa',{service_id:service.id})}</section>`).join('') ||
+    emptyMarket('No hay servicios con reserva directa en tus oficios.')}</div>`;
+}
+
 function providerOrderActions(order,state) {
   const next={asignado:'aceptado',aceptado:'en_camino',en_camino:'en_sitio',en_sitio:'en_progreso',en_progreso:'completado'}[state];
   const members=workspaceEntries('miembro');
@@ -102,7 +112,7 @@ function prepareProviderForm(action,data,payload) {
 }
 
 const providerSections={ solicitudes:providerInbox,perfil:providerProfile,agenda:providerAgenda,
-  portafolio:providerPortfolio,equipo:providerTeams,ganancias:providerEarnings };
+  portafolio:providerPortfolio,equipo:providerTeams,ganancias:providerEarnings,tarifas:providerRates };
 
 setInterval(()=>{
   for (const clock of document.querySelectorAll('[data-expiry]')) {

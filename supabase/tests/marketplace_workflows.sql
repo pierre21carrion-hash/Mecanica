@@ -4,8 +4,10 @@ insert into auth.users(id,email,raw_user_meta_data) values
  ('a0000000-0000-4000-8000-000000000001','buyer-workflow@example.test','{"full_name":"Cliente de prueba","phone":"0991234567"}'),
  ('a0000000-0000-4000-8000-000000000002','provider-workflow@example.test','{}'),
  ('a0000000-0000-4000-8000-000000000003','admin-workflow@example.test','{}'),
- ('a0000000-0000-4000-8000-000000000004','other-workflow@example.test','{}');
+ ('a0000000-0000-4000-8000-000000000004','other-workflow@example.test','{}'),
+ ('a0000000-0000-4000-8000-000000000005','alternate-workflow@example.test','{}');
 update public.profiles set role='provider' where id='a0000000-0000-4000-8000-000000000002';
+update public.profiles set role='provider' where id='a0000000-0000-4000-8000-000000000005';
 update public.profiles set role='admin' where id='a0000000-0000-4000-8000-000000000003';
 insert into public.providers(id,profile_id,name,zone,category_id,base_rate,online,weekly_days,opens_at,closes_at)
  values('b0000000-0000-4000-8000-000000000002','a0000000-0000-4000-8000-000000000002','Proveedor de prueba','La Carolina','plomeria',30,true,array[1,2,3,4,5,6,7]::smallint[],'00:00','23:59');
@@ -74,6 +76,63 @@ do $$ begin
   if not exists(select 1 from public.orders where flow_status='calificado' and id=current_setting('test.order')::uuid) then raise exception 'review flow'; end if;
 end $$;
 
+reset role;
+update public.providers set online=false where is_demo;
+update market_private.settings set offer_batch=1;
+insert into public.providers(id,profile_id,name,zone,category_id,base_rate,online,weekly_days,opens_at,closes_at)
+ values('b0000000-0000-4000-8000-000000000005','a0000000-0000-4000-8000-000000000005','Segundo profesional de prueba','La Carolina','plomeria',30,true,array[1,2,3,4,5,6,7]::smallint[],'00:00','23:59');
+
+set local role anon;
+select set_config('request.jwt.claim.sub','',true);
+do $$ declare result jsonb; begin
+  result:=public.market_create_order(jsonb_build_object('request_id',gen_random_uuid(),'service_id','plo_emergencia',
+    'request_mode','emergencia','address','Av. Eloy Alfaro, Quito','zone_id','carolina','guest_name','Invitado de prueba',
+    'guest_phone','0998887191','details','{"instalacion":"Baño","llave":"Sí"}'::jsonb));
+  if result->>'flow_status'<>'buscando_profesional' then raise exception 'emergency initial state'; end if;
+  perform set_config('test.emergency_ref',result->>'ref',true);
+  perform set_config('test.emergency_token',result->>'tracking_token',true);
+end $$;
+
+reset role;
+do $$ declare key uuid; first_offer public.market_activity; begin
+  select id into strict key from public.orders where ref=current_setting('test.emergency_ref');
+  select * into strict first_offer from public.market_activity where order_id=key and kind='oferta' and state='pendiente';
+  update public.market_activity set expires_at=clock_timestamp()-interval '1 second' where id=first_offer.id;
+  perform set_config('test.offer_order',key::text,true);
+  perform set_config('test.first_offer',first_offer.id::text,true);
+end $$;
+
+set local role anon;
+select public.market_track_order(current_setting('test.emergency_ref'),current_setting('test.emergency_token')::uuid)->>'flow_status';
+reset role;
+do $$ declare next_offer public.market_activity; begin
+  select * into strict next_offer from public.market_activity where order_id=current_setting('test.offer_order')::uuid and kind='oferta' and state='pendiente';
+  if next_offer.id=current_setting('test.first_offer')::uuid then raise exception 'offer did not rotate'; end if;
+  perform set_config('test.second_offer',next_offer.id::text,true);
+  perform set_config('test.second_actor',next_offer.recipient_id::text,true);
+end $$;
+
+set local role authenticated;
+select set_config('request.jwt.claim.sub',current_setting('test.second_actor'),true);
+select public.market_action('aceptar_oferta',current_setting('test.offer_order')::uuid,
+  jsonb_build_object('entry_id',current_setting('test.second_offer')),gen_random_uuid());
+do $$ begin
+  if not exists(select 1 from public.orders where id=current_setting('test.offer_order')::uuid and flow_status='aceptado'
+    and provider_id is not null) then raise exception 'offer acceptance'; end if;
+end $$;
+
+select set_config('request.jwt.claim.sub','a0000000-0000-4000-8000-000000000002',true);
+select public.market_set_rate('plo_instalacion',36);
+select set_config('request.jwt.claim.sub','a0000000-0000-4000-8000-000000000001',true);
+do $$ declare slot timestamptz; result jsonb; p uuid:='b0000000-0000-4000-8000-000000000002'; begin
+  if (public.market_direct_price('plo_instalacion',p)->>'total_amount')::numeric<>36 then raise exception 'direct price'; end if;
+  select min(x.slot_at) into slot from generate_series(1,7) d(n)
+    cross join lateral public.market_available_slots('plo_instalacion',current_date+d.n,null,p) x where x.available;
+  result:=public.market_create_order(jsonb_build_object('request_id',gen_random_uuid(),'request_mode','agendado',
+    'service_id','plo_instalacion','provider_id',p,'quoted_total',36,'address','Quito test','scheduled_at',slot,
+    'details','{"instalacion":"Baño"}'::jsonb));
+  if (result->>'total_amount')::numeric<>36 then raise exception 'direct booking snapshot'; end if;
+end $$;
 reset role;
 select 'extended marketplace checks passed' as result;
 rollback;

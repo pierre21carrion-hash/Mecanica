@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { test } from 'node:test';
 import { handleOrders } from '../api/orders.mjs';
 import { readSettings } from '../server/settings.mjs';
@@ -78,7 +79,7 @@ test('rechaza formato, tamaño, autenticación y método inválidos antes de con
 });
 
 test('traduce conflictos conocidos y oculta detalles de errores de Supabase', async () => {
-  for (const [code, expected] of [['slot_unavailable', 409], ['quote_changed', 409], ['rate_limited', 429], ['login_required', 401]]) {
+  for (const [code, expected] of [['slot_unavailable', 409], ['quote_changed', 409], ['rate_limited', 429], ['login_required', 401], ['coupon_invalid',400]]) {
     const result = await handleOrders(request(), { env, fetcher: async () => Response.json({ message: code, details: 'privado' }, { status: 400 }) });
     assert.equal(result.status, expected);
     assert.deepEqual(await result.json(), { error: code });
@@ -86,4 +87,24 @@ test('traduce conflictos conocidos y oculta detalles de errores de Supabase', as
   const unexpected = await handleOrders(request(), { env, fetcher: async () => Response.json({ message: 'detalle interno' }, { status: 500 }) });
   assert.equal(unexpected.status, 503);
   assert.deepEqual(await unexpected.json(), { error: 'service_unavailable' });
+});
+
+test('acepta opciones de modalidad y profesional sin aceptar importes controlados por el cliente', async () => {
+  const enhanced={ ...payload,request_mode:'agendado',zone_id:'carolina',provider_id:'00000000-0000-4000-8000-000000000002',coupon:'QUITO' };
+  const response=await handleOrders(request(JSON.stringify(enhanced)),{env,fetcher:async (_,options)=>{
+    assert.deepEqual(JSON.parse(options.body),{p_payload:enhanced});
+    return Response.json({ref:'QT-TEST'});
+  }});
+  assert.equal(response.status,201);
+  assert.equal((await handleOrders(request(JSON.stringify({...enhanced,discount_amount:100})),{env,fetcher:neverFetch})).status,400);
+});
+
+test('el selector de cuentas de demostración solo admite Supabase local',()=>{
+  assert.equal(readSettings(env).DEMO,false);
+  assert.throws(()=>readSettings({...env,A_PUNTO_DEMO:'1'}),/Supabase local/);
+  assert.equal(readSettings({...env,SUPABASE_URL:'http://127.0.0.1:54321',A_PUNTO_DEMO:'1'}).DEMO,true);
+});
+
+test('el SQL acumulado coincide con el orden de migraciones',()=>{
+  execFileSync(process.execPath,['scripts/sync-sql.mjs','--check'],{cwd:new URL('../',import.meta.url),stdio:'pipe'});
 });

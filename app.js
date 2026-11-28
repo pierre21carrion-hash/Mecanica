@@ -201,8 +201,14 @@ async function showPublicProvider(id) {
         `<article class="panel"><h3>${esc(service.name)}</h3>${serviceFacts(service)}<a class="btn primary"
           href="?servicio=${encodeURIComponent(service.id)}&amp;profesional=${encodeURIComponent(id)}">Reservar</a></article>`).join('') || 'Consulta las modalidades del oficio.'}</div>
       <h2 class="market-section-title">Portafolio y reseñas</h2><div class="market-grid">${[...person.portfolio,...person.reviews].map(entry =>
-        `<article class="panel"><h3>${esc(entry.title ?? `${entry.rating} de 5`)}</h3><p>${esc(entry.detail)}</p></article>`).join('') ||
+        `<article class="panel"><h3>${esc(entry.title ?? `${entry.rating} de 5`)}</h3><p>${esc(entry.detail)}</p>
+          ${entry.photo ? `<img class="market-portfolio-image" data-portfolio="${esc(entry.photo)}" alt="${esc(entry.title)}" hidden>` : ''}</article>`).join('') ||
         '<p class="note">Todavía no hay publicaciones.</p>'}</div>`;
+    for (const photo of panel.querySelectorAll('[data-portfolio]')) {
+      sb.storage.from('market-media').createSignedUrl(photo.dataset.portfolio,120).then(({data})=>{
+        if (data?.signedUrl) { photo.src=data.signedUrl; photo.hidden=false; }
+      });
+    }
   } catch (error) { panel.textContent = error.message; }
 }
 
@@ -467,7 +473,8 @@ async function loadQuote(message = '') {
   draft.busy = true;
   renderStep();
   try {
-    const quote = await rpc('market_price_preview', { p_service_id: draft.serviceId, p_coupon: draft.coupon || null });
+    const args={ p_service_id: draft.serviceId, p_coupon: draft.coupon || null };
+    const quote = draft.providerId ? await rpc('market_direct_price',{...args,p_provider:draft.providerId}) : await rpc('market_price_preview',args);
     if (draft?.quoteLookup !== lookup || draft.step !== 3 || view !== 'request') return;
     draft.quote = quote;
   } catch (error) {
@@ -598,15 +605,16 @@ function showTracking(ref = '', token = '') {
   if (ref && token) loadTracking(ref, token);
 }
 
-async function loadTracking(ref, token) {
+async function loadTracking(ref, token, quiet = false) {
   const current = tracking;
+  clearTimeout(current.timer);
   const target = $('#tracking-result');
   const submit = $('#track-form button[type="submit"]');
   if (!validTrackingToken.test(token)) {
     target.innerHTML = '<p class="notice error" role="alert">Revisa la referencia y la clave de seguimiento.</p>';
     return;
   }
-  target.innerHTML = '<p class="note" role="status">Consultando pedido…</p>';
+  if (!quiet) target.innerHTML = '<p class="note" role="status">Consultando pedido…</p>';
   submit.disabled = true;
   try {
     if (!await ready) throw new Error('El seguimiento no está disponible en este momento.');
@@ -622,7 +630,13 @@ async function loadTracking(ref, token) {
         ${summaryRow('Estado', marketLabel(result.flow_status || result.status))}
         ${result.updated_at ? summaryRow('Última actualización', fdate(result.updated_at)) : ''}
       </dl>
+      ${result.timeline?.length ? `<h3>Línea de tiempo</h3>${marketTimeline(result.timeline)}` : ''}
       ${support ? `<a class="btn secondary" href="${esc(support)}" target="_blank" rel="noopener noreferrer">${ico('chat')} Consultar por WhatsApp</a>` : ''}`;
+    if (!['completado','calificado','cancelado','expirado','rechazado'].includes(result.flow_status || result.status)) {
+      current.timer=setTimeout(()=>{
+        if (view==='track' && tracking===current) loadTracking(ref,token,true);
+      },20000);
+    }
   } catch (error) {
     if (view === 'track' && tracking === current) {
       target.innerHTML = `<p class="notice error" role="alert">${esc(error.message)}</p>`;
@@ -867,7 +881,9 @@ customerApp.addEventListener('submit', event => {
   event.preventDefault();
   if (kind === 'track') {
     const data = new FormData(event.target);
-    loadTracking(String(data.get('ref')).trim(), String(data.get('token')).trim());
+    clearTimeout(tracking?.timer);
+    tracking={ref:String(data.get('ref')).trim(),token:String(data.get('token')).trim()};
+    loadTracking(tracking.ref,tracking.token);
   } else if (kind === 'search') {
     searchCatalog(String(new FormData(event.target).get('search')));
   } else if (kind === 'coupon') {
