@@ -6,6 +6,7 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "dev": "node scripts/dev.mjs",
+    "sql:sync": "node scripts/sync-sql.mjs",
     "test": "node --test tests/*.test.mjs",
     "commission:sql": "node scripts/commission-sql.mjs"
   },
