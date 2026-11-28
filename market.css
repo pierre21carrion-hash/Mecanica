@@ -36,3 +36,5 @@
 .market-form-toggle { border-top:1px solid var(--line); padding:.7rem 0; }
 .market-form-toggle > summary { cursor:pointer; font-weight:700; margin-bottom:.6rem; }
 .market-workspace progress { width:100%; }
+.market-card fieldset { margin:1rem 0; border:1px solid var(--line); border-radius:.7rem; }
+.market-checks { display:grid; grid-template-columns:repeat(auto-fit,minmax(8rem,1fr)); gap:.45rem; }

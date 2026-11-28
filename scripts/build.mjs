@@ -8,7 +8,7 @@ const vendor = new URL('vendor/', dist);
 const publicFiles = [
   'index.html', 'admin.html', 'restablecer.html', 'restablecer.js', 'config.js', 'shared.js',
   'app.js', 'admin.js', 'style.css', 'customer.css', 'admin.css', 'hero.jpg',
-  'market-ui.js', 'market.css', 'workspace.html', 'workspace.js',
+  'market-ui.js', 'market.css', 'workspace.html', 'workspace.js', 'provider.js',
 ];
 
 await rm(dist, { recursive: true, force: true });
