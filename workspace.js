@@ -52,14 +52,16 @@ function ordersPanel() {
       ${active ? orderDetail(active) : '<section class="panel"><h2>Detalle</h2><p class="note">Elige un pedido para consultar su actividad.</p></section>'}</div>`;
 }
 
-function statusMap(order) {
+function statusMap(order,events) {
   const active = ['en_camino','en_sitio','en_progreso'].includes(orderState(order));
   if (!active || order.lat == null || order.lng == null) return '';
   const lat = Number(order.lat), lng = Number(order.lng);
   if (!Number.isFinite(lat) || !Number.isFinite(lng)) return '';
   const bounds = [lng-.02,lat-.012,lng+.02,lat+.012].join(',');
   const shift = orderState(order)==='en_camino' ? .005 : 0;
-  const src = `https://www.openstreetmap.org/export/embed.html?bbox=${encodeURIComponent(bounds)}&amp;marker=${encodeURIComponent(`${lat+shift},${lng-shift}`)}`;
+  const recent=events.find(event=>event.title==='Posición de demostración');
+  const point=orderState(order)==='en_camino' && recent ? `${Number(recent.data.lat)},${Number(recent.data.lng)}` : `${lat+shift},${lng-shift}`;
+  const src = `https://www.openstreetmap.org/export/embed.html?bbox=${encodeURIComponent(bounds)}&amp;marker=${encodeURIComponent(point)}`;
   return `<section><h3>Ubicación simulada</h3><div class="market-map"><iframe title="Mapa de referencia" loading="lazy" src="${src}"></iframe></div>
     <p class="note">Posición ilustrativa durante la demostración.</p></section>`;
 }
@@ -82,7 +84,7 @@ function orderDetail(order) {
   return `<section class="panel market-card market-stack"><div><h2>${esc(orderLabel(order))}</h2>
     <p class="note">${esc(order.ref)} · ${esc(zoneLabel(order.zone_id))}</p>${marketBadge(state)}${date}</div>
     ${moneyBreakdown(order,{ operations:!client })}${client ? '<p class="note">El pago se coordinará con el profesional.</p>' : ''}
-    ${statusMap(order)}
+    ${statusMap(order,byKind('evento'))}
     <section><h3>Línea de tiempo</h3>${marketTimeline(byKind('evento').reverse())}
       ${state==='buscando_profesional' ? workspaceForm('actualizar_difusion',order.id,'','Actualizar búsqueda') : ''}</section>
     ${client && ['cotizacion','visita_tecnica','proyecto'].includes(order.request_mode) ? `<section><h3>Propuestas</h3>${activityList(byKind('propuesta'),entry =>
@@ -147,6 +149,7 @@ function renderWorkspace() {
     ...(model.provider && typeof providerSections==='object' ? providerSections : {}) };
   workspace.innerHTML = `<header><p class="note">A Punto · Quito</p><h1>${model.provider ? 'Espacio profesional' : 'Mi espacio'}</h1>
     <div class="actions"><a href="./" class="btn ghost">Ver catálogo</a>
+    ${CONFIG.DEMO ? '<a href="demo.html" class="btn ghost">Modo demo</a>' : ''}
     ${['staff','admin'].includes(model.person.role) ? '<a href="admin.html" class="btn secondary">Operaciones</a>' : ''}
     <button class="btn ghost" data-refresh type="button">Actualizar</button><button class="btn ghost" data-logout type="button">Salir</button></div></header>
     <nav class="market-tabs" aria-label="Mi espacio">${Object.entries(tabs).map(([id,label])=>`<button class="btn ${id===model.tab ? 'primary':'secondary'}"

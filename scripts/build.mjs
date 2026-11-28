@@ -10,6 +10,7 @@ const publicFiles = [
   'app.js', 'admin.js', 'style.css', 'customer.css', 'admin.css', 'hero.jpg',
   'market-ui.js', 'market.css', 'workspace.html', 'workspace.js', 'provider.js', 'ops-extended.js',
 ];
+if (config.DEMO) publicFiles.push('demo.html','demo.js');
 
 await rm(dist, { recursive: true, force: true });
 await mkdir(vendor, { recursive: true });

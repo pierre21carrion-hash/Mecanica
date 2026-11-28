@@ -3,13 +3,17 @@ export function readSettings(env = process.env) {
   const key = readPublicKey(env.SUPABASE_ANON_KEY);
   const whatsapp = env.SUPPORT_WHATSAPP?.trim() || '';
   const rawCommission = (env.DEFAULT_COMMISSION_PERCENT ?? '18').trim();
+  const demo = env.A_PUNTO_DEMO === '1';
+  if (demo && url && !['localhost','127.0.0.1','[::1]'].includes(new URL(url).hostname)) {
+    throw new Error('El selector de roles de demostración requiere Supabase local.');
+  }
   if (whatsapp && !/^593(?:[2-7]\d{7}|9\d{8})$/.test(whatsapp)) {
     throw new Error('SUPPORT_WHATSAPP debe ser un número ecuatoriano en formato 593.');
   }
   if (!/^\d{1,3}(?:\.\d{1,2})?$/.test(rawCommission) || Number(rawCommission) > 100) {
     throw new Error('DEFAULT_COMMISSION_PERCENT debe estar entre 0 y 100 y tener hasta dos decimales.');
   }
-  return { URL: url, KEY: key, SUPPORT_WHATSAPP: whatsapp, DEFAULT_COMMISSION_PERCENT: Number(rawCommission) };
+  return { URL: url, KEY: key, SUPPORT_WHATSAPP: whatsapp, DEFAULT_COMMISSION_PERCENT: Number(rawCommission), DEMO: demo };
 }
 
 function readSupabaseUrl(value) {

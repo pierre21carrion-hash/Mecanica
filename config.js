@@ -4,5 +4,6 @@ const CONFIG = Object.freeze({
   KEY: '',
   SUPPORT_WHATSAPP: '',
   DEFAULT_COMMISSION_PERCENT: 18,
+  DEMO: false,
   ...window.A_PUNTO_CONFIG,
 });

@@ -897,6 +897,7 @@ customerApp.addEventListener('submit', event => {
 });
 
 async function startCustomer() {
+  if (CONFIG.DEMO) $('#nav').insertAdjacentHTML('beforeend','<a href="demo.html" class="btn secondary">Modo demo</a>');
   const params = new URLSearchParams(location.hash.slice(1));
   const ref = params.get('ref');
   const token = params.get('clave');
