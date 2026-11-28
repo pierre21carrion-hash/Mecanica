@@ -8,13 +8,13 @@
     categories: 'Oficios',
     services: 'Servicios',
     providers: 'Profesionales',
+    reports: 'Indicadores', support: 'Soporte y verificación', policies: 'Políticas y comisiones',
   };
-  const modes = { emergencia: 'Emergencia', agendado: 'Agendado' };
+  const modes = { emergencia: 'Emergencia', agendado: 'Agendado', cotizacion:'Cotización', visita_tecnica:'Visita técnica', proyecto:'Proyecto' };
   const providerStates = { activo: 'Activo', inactivo: 'Inactivo', verificado: 'Verificado' };
   const openStatuses = ['nuevo', 'confirmado', 'en_camino', 'en_proceso'];
-  const firstPage = 24;
   const readPage = 100;
-  const filters = { category: '', mode: '', status: 'open', query: '' };
+  const filters = { category: '', mode: '', status: 'open', query: '', zone:'' };
   const state = {
     account: null,
     page: 'orders',
@@ -23,7 +23,7 @@
     services: [],
     providers: [],
     selected: null,
-    limit: firstPage,
+    offset: 0, total: 0, metrics: {}, zones: [],
     live: 'Conectando…',
     connected: false,
     loading: null,
@@ -34,7 +34,7 @@
 
   const isAdmin = () => state.account?.role === 'admin';
   const listOptions = entries => Object.entries(entries);
-  const orderMode = order => order.is_emergency ? 'emergencia' : 'agendado';
+  const orderMode = order => order.request_mode || (order.is_emergency ? 'emergencia' : 'agendado');
   const categoryName = id => state.categories.find(category => category.id === id)?.name || id || 'Oficio sin especificar';
   const serviceName = order => state.services.find(service => service.id === order.service)?.name || 'Solicitud anterior';
   const active = order => openStatuses.includes(order.status);
@@ -42,7 +42,6 @@
   const categoryOptions = () => state.categories.map(category => [category.id, category.name]);
   const normalize = value => String(value ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   const slug = (value, limit = 64) => normalize(value).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, limit).replace(/-$/, '');
-  const quitoDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Guayaquil' });
   let fieldCount = 0;
   const statusLabel = status => ST[status] ?? status ?? 'Sin estado';
   const paymentLabel = status => PAYMENT[status] ?? status ?? 'Sin estado';
@@ -121,19 +120,20 @@
     }
   }
 
-  function readOrders() {
-    return allRows(() => sb.from('orders')
-      .select('id,ref,category_id,service,provider_id,is_emergency,user_id,guest_name,guest_phone,contact_name,contact_phone,details,address,lat,lng,scheduled_at,status,payment_status,base_amount,extra_amount,subtotal_amount,platform_fee_pct,platform_fee_amount,provider_payout_amount,total_amount,created_at,updated_at,customer:profiles!orders_user_id_fkey(full_name,phone)')
-      .order('created_at', { ascending: false }).order('id'));
+  async function readOrders() {
+    const [page,metrics] = await Promise.all([rpc('market_queue',{ p_filters:{...filters},p_page:state.offset }),rpc('market_metrics',{})]);
+    state.total=page.total; state.metrics=metrics;
+    return page.items;
   }
 
   async function readCatalog() {
-    const [categories, services, providers] = await Promise.all([
-      allRows(() => sb.from('categories').select('id,name,description,active,commission_pct,questions').order('name').order('id')),
-      allRows(() => sb.from('services').select('id,category_id,name,description,active,mode,unit,base_price,extra_fee,duration_minutes,commission_pct').order('name').order('id')),
+    const [categories, services, providers,zones] = await Promise.all([
+      allRows(() => sb.from('categories').select('id,name,description,active,commission_pct,questions,sector_group').order('name').order('id')),
+      allRows(() => sb.from('services').select('id,category_id,name,description,active,mode,unit,base_price,price_ceiling,requires_credential,request_modes,extra_fee,duration_minutes,commission_pct').order('name').order('id')),
       allRows(() => sb.from('providers').select('id,profile_id,name,category_id,secondary_category_ids,city,zone,base_rate,rating,status,phone,whatsapp,commission_pct').order('name').order('id')),
+      marketRows(sb.from('service_zones').select('*').order('name')),
     ]);
-    Object.assign(state, { categories, services, providers });
+    Object.assign(state, { categories, services, providers, zones });
   }
 
   async function start() {
@@ -245,12 +245,10 @@
   }
 
   function renderMetrics() {
-    const thisDay = quitoDay.format(new Date());
     const counters = [
-      ['Por atender', state.orders.filter(order => order.status === 'nuevo').length, ''],
-      ['Emergencias activas', state.orders.filter(order => order.is_emergency && active(order)).length, 'urgent'],
-      ['Citas de hoy', state.orders.filter(order => active(order) && order.scheduled_at &&
-        quitoDay.format(new Date(order.scheduled_at)) === thisDay).length, ''],
+      ['Por atender', state.metrics.pending ?? 0, ''],
+      ['Emergencias activas', state.metrics.urgent ?? 0, 'urgent'],
+      ['Citas de hoy', state.metrics.today ?? 0, ''],
     ];
     $('#ops-metrics').innerHTML = counters.map(([label, count, tone]) =>
       `<div class="${tone}"><dt>${label}</dt><dd>${count}</dd></div>`).join('');
@@ -265,6 +263,7 @@
     const content = $('#ops-content');
     content.setAttribute('aria-label', pages[state.page]);
     if (state.page === 'orders') renderOrders(content);
+    else if (['reports','support','policies'].includes(state.page)) drawOpsExtension(content,state.page,state.account,state.metrics,state.orders);
     else renderEntities(content);
   }
 
@@ -274,25 +273,28 @@
         ${field('Buscar pedidos', input('query', filters.query, 'type="search" maxlength="120" placeholder="Referencia, cliente o dirección"'), 'ops-filter-search')}
         ${field('Oficio', select('category', [['', 'Todos'], ...categoryOptions()], filters.category))}
         ${field('Modalidad', select('mode', [['', 'Todas'], ...listOptions(modes)], filters.mode))}
+        ${field('Sector', select('zone', [['','Todos'],...state.zones.map(zone=>[zone.id,zone.name])],filters.zone))}
         ${field('Estado', select('status', [['open', 'En curso'], ['', 'Todos'], ...listOptions(ST)], filters.status))}
       </div>
       <div class="ops-layout">
         <section id="ops-queue" aria-label="Resultados de búsqueda"></section>
         <section class="ops-detail" id="ops-detail" aria-label="Detalle del pedido"></section>
       </div>`;
+    let filterTimer;
     $('#ops-filters').addEventListener('input', event => {
       if (!(event.target.name in filters)) return;
       filters[event.target.name] = event.target.value;
-      state.limit = firstPage;
-      renderQueue();
+      clearTimeout(filterTimer);
+      filterTimer=setTimeout(()=>{ state.offset=0; refreshOrders(); },180);
     });
     $('#ops-queue').addEventListener('click', event => {
-      const more = event.target.closest('[data-more]');
-      if (more) {
-        const lastVisible = state.limit;
-        state.limit += firstPage;
-        renderQueue();
-        $('.ops-queue')?.querySelectorAll('button')[lastVisible]?.focus();
+      const page = event.target.closest('[data-op-page]');
+      if (page) {
+        if (!confirmNavigation()) return;
+        state.offset=Number(page.dataset.opPage);
+        state.selected=null;
+        state.edit=null;
+        refreshOrders();
         return;
       }
       const button = event.target.closest('[data-order]');
@@ -307,30 +309,25 @@
   }
 
   function filteredOrders() {
-    const query = normalize(filters.query.trim());
-    return state.orders.filter(order =>
-      (!filters.category || order.category_id === filters.category) &&
-      (!filters.mode || orderMode(order) === filters.mode) &&
-      (!filters.status || (filters.status === 'open' ? active(order) : order.status === filters.status)) &&
-      (!query || [order.ref, contact(order).name, order.address].some(value => normalize(value).includes(query))))
-      .sort((a, b) => Number(urgent(b)) - Number(urgent(a)) || Date.parse(b.created_at) - Date.parse(a.created_at));
+    return state.orders;
   }
 
   function renderQueue() {
     const orderId = document.activeElement?.dataset?.order;
     const orders = filteredOrders();
-    const results = orders.slice(0, state.limit);
-    $('#ops-queue').innerHTML = `<p class="note ops-result-count" role="status">${orders.length} ${orders.length === 1 ? 'pedido' : 'pedidos'}</p>
+    const results = orders;
+    $('#ops-queue').innerHTML = `<p class="note ops-result-count" role="status">${state.total} ${state.total === 1 ? 'pedido' : 'pedidos'}</p>
       ${results.length ? `<ol class="ops-queue">${results.map(order => `<li><button type="button" class="ops-queue-item${urgent(order) ? ' is-urgent' : ''}" data-order="${esc(order.id)}" aria-pressed="${state.selected === order.id}">
-        <b>${esc(serviceName(order))}</b>${tag(statusLabel(order.status), urgent(order) ? 'urgent' : '')}
+        <b>${esc(serviceName(order))}</b>${tag(marketLabel(order.flow_status || order.status), urgent(order) ? 'urgent' : '')}
         <span class="ops-queue-meta">${esc(order.ref)} · ${esc(modes[orderMode(order)])} · ${esc(contact(order).name)}</span>
       </button></li>`).join('')}</ol>` : empty('No hay pedidos que coincidan con estos filtros.')}
-      ${orders.length > results.length ? '<button type="button" class="ops-text-button" data-more>Ver más pedidos</button>' : ''}`;
+      <div class="actions">${state.offset ? `<button type="button" class="btn ghost" data-op-page="${state.offset-1}">Anterior</button>` : ''}
+      ${state.total > (state.offset+1)*24 ? `<button type="button" class="btn ghost" data-op-page="${state.offset+1}">Siguiente</button>` : ''}</div>`;
     if (orderId) [...$('#ops-queue').querySelectorAll('[data-order]')].find(button => button.dataset.order === orderId)?.focus({ preventScroll: true });
   }
 
   function refreshOrderView() {
-    if (!state.selected) state.selected = filteredOrders()[0]?.id ?? null;
+    if (!state.orders.some(order=>order.id===state.selected) && !state.edit?.dirty) state.selected = filteredOrders()[0]?.id ?? null;
     renderQueue();
     const selected = state.orders.find(order => order.id === state.selected);
     if (state.edit?.dirty || state.edit?.busy) {
@@ -399,10 +396,15 @@
         </div>
       </div>
     </article>
-    <article class="panel"><h3>Cobro y liquidación</h3>${moneyBreakdown(order, { operations: true })}
-      <p class="note">Pago ${esc(paymentLabel(order.payment_status).toLowerCase())}</p></article>
+    <article class="panel"><h3>Estado de cobro (interno/manual)</h3>${moneyBreakdown(order, { operations: true })}
+      <p class="note">${esc(paymentLabel(order.payment_status))}</p></article>
+    <article class="panel"><h3>Línea de tiempo</h3><div id="ops-audit" aria-live="polite">Cargando actividad…</div></article>
     <article class="panel"><h3>Gestionar pedido</h3>${orderForm(order)}</article>`;
     bindOrderForm(order);
+    const audit=$('#ops-audit');
+    marketRows(sb.from('market_activity').select('title,created_at,detail').eq('order_id',order.id)
+      .eq('kind','evento').order('created_at').limit(80))
+      .then(rows=>{audit.innerHTML=marketTimeline(rows);}).catch(error=>{audit.textContent=error.message;});
   }
 
   function statusOptions(order) {
@@ -432,7 +434,7 @@
       <div class="ops-fields">
         ${field('Profesional', select('provider_id', options, order.provider_id || '', canAdjust ? '' : 'disabled'))}
         ${field('Estado del pedido', select('status', statuses, order.status, statuses.length === 1 ? 'disabled' : ''))}
-        ${field('Estado del pago', select('payment_status', payments, order.payment_status, payments.length === 1 ? 'disabled' : ''))}
+        ${field('Estado de cobro (interno/manual)', select('payment_status', payments, order.payment_status, payments.length === 1 ? 'disabled' : ''))}
         ${field('Precio base (USD)', canAdjust ? numeric('base_amount', order.base_amount, 100000, { required: order.base_amount != null }) : input('base_amount', order.base_amount, 'disabled'))}
         ${field('Recargos (USD)', canAdjust ? numeric('extra_amount', order.extra_amount, 100000, { required: order.extra_amount != null }) : input('extra_amount', order.extra_amount, 'disabled'))}
       </div>
@@ -603,6 +605,7 @@
   function categoryFields(record) {
     return `<div class="ops-fields">
       ${field('Nombre', input('name', record.name, 'required maxlength="120"'))}
+      ${field('Sector del catálogo', input('sector_group', record.sector_group || 'Hogar y mantenimiento', 'required maxlength="100"'))}
       ${field('Comisión del oficio (%)', numeric('commission_pct', record.commission_pct, 100))}
       ${field('Descripción', textarea('description', record.description, 'rows="2" maxlength="500"'), 'ops-field-wide')}
     </div>
@@ -620,7 +623,7 @@
       <div class="ops-fields">
         ${field('Pregunta', input('q-label', question.label, 'required maxlength="120"'), 'ops-field-wide')}
         ${field('Tipo de respuesta', select('q-type', [['text', 'Texto libre'], ['select', 'Opciones'], ['number', 'Número']], type))}
-        ${field('Modalidad', select('q-mode', [['', 'Ambas'], ...listOptions(modes)], question.mode || ''))}
+        ${field('Modalidad', select('q-mode', [['', 'Todas'],['agendado','Programadas y propuestas'],['emergencia','Emergencia']], question.mode || ''))}
         <div class="ops-field-wide" data-question-options ${type === 'select' ? '' : 'hidden'}>
           ${field('Opciones, una por línea', textarea('q-options', (question.options || []).join('\n'), 'rows="3" maxlength="1935"'))}
         </div>
@@ -697,6 +700,7 @@
     return {
       ...(!record && { id: categoryKey(fields.name) }),
       ...fields,
+      sector_group: String(data.get('sector_group')).trim(),
       description: String(data.get('description')).trim(),
       active: data.has('active'),
       questions: readQuestions(form),
@@ -707,27 +711,41 @@
     return `<div class="ops-fields">
       ${field('Nombre', input('name', record.name, 'required maxlength="120"'))}
       ${field('Oficio', select('category_id', categoryOptions(), record.category_id, record.id ? 'disabled' : 'required'))}
-      ${field('Modalidad', select('mode', listOptions(modes), record.mode || 'agendado'))}
+      ${field('Modalidad base', select('mode', [['agendado','Programada'],['emergencia','Emergencia']], record.mode || 'agendado'))}
       ${field('Unidad de cobro', select('unit', listOptions(UNITS), record.unit || 'fijo'))}
       ${field('Precio base (USD)', numeric('base_price', record.base_price ?? 0, 100000, { required: true }))}
       ${field('Recargo fijo (USD)', numeric('extra_fee', record.extra_fee ?? 0, 100000, { required: true }))}
+      ${field('Hasta (USD)', numeric('price_ceiling', record.price_ceiling, 100000))}
       ${field('Duración (minutos)', numeric('duration_minutes', record.duration_minutes ?? 60, 480, { required: true, min: 15, step: '1' }))}
       ${field('Comisión del servicio (%)', numeric('commission_pct', record.commission_pct, 100))}
       ${field('Descripción', textarea('description', record.description, 'rows="2" maxlength="500"'), 'ops-field-wide')}
     </div>
     <p class="note">Deja la comisión vacía para usar la del oficio o la predeterminada de la plataforma.</p>
+    <fieldset><legend>Modalidades permitidas</legend><div class="market-checks">${listOptions(modes).map(([key,label])=>
+      `<label><input type="checkbox" name="request_modes" value="${key}" ${(record.request_modes ?? [record.mode || 'agendado']).includes(key) ? 'checked':''}> ${esc(label)}</label>`).join('')}</div></fieldset>
+    <label class="ops-check"><input type="checkbox" name="requires_credential" ${record.requires_credential ? 'checked':''}> Requiere acreditación profesional</label>
     ${activeInput(record.active ?? true)}`;
   }
 
   function serviceValues(data, _form, record) {
     const fields = baseFields(data);
     const categoryId = record?.category_id || data.get('category_id');
+    const mode=data.get('mode');
+    const allowed=data.getAll('request_modes');
+    if (!allowed.length || (allowed.includes('emergencia') !== (mode==='emergencia')) || (mode==='emergencia' && allowed.length!==1)) {
+      throw new Error('Revisa las modalidades permitidas para la modalidad base elegida.');
+    }
+    const ceiling=nullableNumber(data.get('price_ceiling'));
+    if (ceiling != null && ceiling < Number(data.get('base_price'))+Number(data.get('extra_fee'))) throw new Error('El máximo debe cubrir el precio base y el recargo.');
     if (!categoryId) throw new Error('Crea primero el oficio de este servicio.');
     return {
       ...(!record && { id: `${categoryId.slice(0, 32)}-${validateKey(slug(fields.name, 31))}` }),
       ...fields,
       category_id: categoryId,
-      mode: data.get('mode'),
+      mode,
+      request_modes:allowed,
+      requires_credential:data.has('requires_credential'),
+      price_ceiling:ceiling,
       unit: data.get('unit'),
       base_price: Number(data.get('base_price')),
       extra_fee: Number(data.get('extra_fee')),
