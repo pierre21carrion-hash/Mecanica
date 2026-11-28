@@ -4,11 +4,13 @@ const MAX_BODY_BYTES = 8192;
 const ORDER_FIELDS = new Set([
   'request_id', 'service_id', 'details', 'address', 'lat', 'lng',
   'scheduled_at', 'guest_name', 'guest_phone', 'quoted_total',
+  'request_mode', 'zone_id', 'provider_id', 'coupon',
 ]);
 const STATUS_BY_ERROR = new Map([
   ['validation_failed', 400], ['invalid_contact', 400], ['catalog_unavailable', 404],
   ['login_required', 401], ['access_denied', 403], ['slot_unavailable', 409],
   ['order_changed', 409], ['quote_changed', 409], ['rate_limited', 429],
+  ['coupon_invalid', 400],
 ]);
 
 function json(body, status, headers) {

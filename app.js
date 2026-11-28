@@ -1,7 +1,7 @@
 'use strict';
 
 const customerApp = $('#app');
-const modes = { agendado: 'Agendar servicio', emergencia: 'Emergencia' };
+const modes = { agendado: 'Agendar servicio', emergencia: 'Emergencia', cotizacion: 'Pedir propuestas', visita_tecnica: 'Visita técnica', proyecto: 'Proyecto' };
 const stepNames = ['Servicio', 'Detalles', 'Ubicación', 'Revisión'];
 const defaultCategories = [
   { id: 'mecanica', name: 'Mecánica', description: 'Diagnóstico y reparaciones a domicilio' },
@@ -27,6 +27,9 @@ let view = 'home';
 let draft;
 let confirmation;
 let tracking;
+let zones = [];
+let savedAddresses = [];
+const serviceModes = service => service.request_modes ?? [service.mode];
 
 const activeService = () => services.find(service => service.id === draft.serviceId);
 const categoryOf = id => categories.find(category => category.id === id);
@@ -70,6 +73,7 @@ function showHome(options) {
         <div class="actions">
           ${button('Agendar servicio', 'schedule', 'primary', 'cal')}
           ${button('Pedir asistencia urgente', 'emergency', 'danger', 'alert')}
+          ${button('Comparar propuestas', 'quote-request', 'secondary')}
         </div>
       </div>
       <div class="hero-visual">
@@ -78,15 +82,27 @@ function showHome(options) {
     </section>
     <section class="customer-services" aria-labelledby="services-title">
       <h2 id="services-title">¿En qué podemos ayudarte?</h2>
+      <form class="market-search" data-form="search"><label class="field"><span>Busca un oficio o servicio</span>
+        <input name="search" type="search" placeholder="Ej. plomería, WiFi o arquitectura" required></label>
+        <button class="btn primary" type="submit">Buscar</button></form>
       ${note}
-      <div class="customer-category-grid">
-        ${list.map(category => `
+      ${Object.entries(Object.groupBy(list, category => category.sector_group || 'Servicios en Quito')).map(([group,categories]) =>
+        `<section class="market-category-section"><h3>${esc(group)}</h3><div class="customer-category-grid">
+        ${categories.map(category => `
           <button type="button" class="customer-category" data-action="category" data-id="${esc(category.id)}">
             <span class="customer-category-mark">${ico(categoryIcons[category.id] || 'box')}${ico('chev')}</span>
             <strong>${esc(category.name)}</strong>
             ${category.description ? `<span class="note">${esc(category.description)}</span>` : ''}
           </button>`).join('')}
-      </div>
+      </div></section>`).join('')}
+    </section>
+    <section class="market-home-info">
+      <article class="panel"><h2>Cómo funciona</h2><p>Busca un oficio, elige una cita o compara propuestas. Sigue el pedido y coordina los detalles en tu espacio.</p>
+        <details><summary>¿Puedo pedir asistencia sin cuenta?</summary><p>Sí, para emergencias. Recibirás un enlace privado de seguimiento.</p></details>
+        <details><summary>¿Cómo se define el precio?</summary><p>El catálogo muestra rangos referenciales. Los ajustes requieren tu aprobación.</p></details>
+      </article>
+      <article class="panel"><h2>Trabaja con nosotros</h2><p>Registra tu oficio, experiencia y cobertura en Quito. Operaciones revisará tu solicitud.</p>
+        <a href="workspace.html?tab=alta" class="btn secondary">Postular como profesional</a></article>
     </section>`, options);
 }
 
@@ -96,15 +112,17 @@ async function loadCatalog() {
     if (view === 'home') showHome({ focus: false });
     return;
   }
-  const [groupResult, serviceResult] = await Promise.all([
-    sb.from('categories').select('id,name,description,questions').eq('active', true).order('name'),
-    sb.from('services').select('id,category_id,name,description,mode,unit,base_price,extra_fee,duration_minutes')
+  const [groupResult, serviceResult, zoneResult] = await Promise.all([
+    sb.from('categories').select('id,name,description,questions,sector_group').eq('active', true).order('name'),
+    sb.from('services').select('id,category_id,name,description,mode,unit,base_price,extra_fee,duration_minutes,request_modes,price_ceiling,requires_credential')
       .eq('active', true).order('name'),
+    sb.from('service_zones').select('id,name,lat,lng').order('name'),
   ]);
   if (groupResult.error || serviceResult.error) {
     catalogState = 'error';
   } else {
     services = serviceResult.data ?? [];
+    zones = zoneResult.data ?? [];
     const availableCategories = new Set(services.map(service => service.category_id));
     categories = (groupResult.data ?? []).filter(category => availableCategories.has(category.id));
     const categoryOrder = defaultCategories.map(category => category.id);
@@ -115,7 +133,7 @@ async function loadCatalog() {
   if (view === 'home') showHome({ focus: false });
 }
 
-function begin(mode, categoryId = '') {
+function begin(mode, categoryId = '', { serviceId = '', providerId = '', address = '', zone = '' } = {}) {
   if (catalogState !== 'loaded') {
     display('service', `<div class="customer-narrow customer-view">${backHome()}
       <div class="panel">
@@ -125,10 +143,10 @@ function begin(mode, categoryId = '') {
       </div></div>`);
     return;
   }
-  const categoryHasSchedule = services.some(service => service.category_id === categoryId && service.mode === 'agendado');
+  const firstMode = services.flatMap(service => service.category_id === categoryId ? serviceModes(service) : []);
   draft = {
-    step: 0, mode: mode || (categoryHasSchedule ? 'agendado' : 'emergencia'), categoryId, serviceId: '',
-    details: {}, address: '', lat: null, lng: null, date: '', scheduledAt: '', slots: [], slotState: '',
+    step: 0, mode: mode || (firstMode.includes('agendado') ? 'agendado' : firstMode[0] ?? 'agendado'), categoryId, serviceId,
+    details: {}, address, zone, providerId, coupon: '', lat: null, lng: null, date: '', scheduledAt: '', slots: [], slotState: '',
     name: customerProfile?.full_name ?? '', phone: customerProfile?.phone ?? '',
     requestId: crypto.randomUUID(), quote: null, busy: false, error: '',
   };
@@ -137,8 +155,59 @@ function begin(mode, categoryId = '') {
   renderStep();
 }
 
+function serviceCard(service) {
+  return `<article class="panel market-service"><h3>${esc(service.name)}</h3>${serviceFacts(service)}
+    <div class="actions">${serviceModes(service).map(mode => `<button class="btn secondary" type="button"
+      data-action="request-service" data-mode="${esc(mode)}" data-id="${esc(service.id)}">${esc(modes[mode])}</button>`).join('')}</div></article>`;
+}
+
+function searchCatalog(query) {
+  const normalize = value => value.toLowerCase().normalize('NFD').replace(/\p{Diacritic}/gu,'');
+  const term = normalize(query.trim());
+  const matches = services.filter(item => normalize(`${item.name} ${item.description} ${categoryOf(item.category_id)?.name ?? ''}`).includes(term));
+  display('catalog', `<section class="customer-view">${backHome()}<h1>Resultados para ${esc(query.trim())}</h1>
+    <div class="market-grid">${matches.map(serviceCard).join('') || '<p class="note">No encontramos servicios para esa búsqueda.</p>'}</div></section>`);
+}
+
+async function showCategory(id) {
+  const category = categoryOf(id);
+  if (!category) return showHome();
+  display('catalog', `<section class="customer-view">${backHome()}<h1>${esc(category.name)}</h1><p>${esc(category.description)}</p>
+    <div class="market-grid">${services.filter(item => item.category_id === id).map(serviceCard).join('')}</div>
+    <h2 class="market-section-title">Profesionales</h2><div class="market-grid" id="market-providers" aria-live="polite">Cargando profesionales…</div></section>`);
+  const list = $('#market-providers');
+  try {
+    const people = await rpc('market_directory', { p_category: id });
+    list.innerHTML = people.map(person => `<article class="panel"><h3>${esc(person.name)}</h3><p class="note">${esc(person.bio)}</p>
+      <p>${esc(person.rating ?? 'Sin calificaciones')}${person.status === 'verificado' ? ' · Verificado' : ''}</p>
+      <button class="btn secondary" data-action="public-provider" data-id="${esc(person.id)}">Ver perfil</button></article>`).join('') ||
+      '<p class="note">Todavía no hay perfiles públicos para este oficio.</p>';
+  } catch (error) { list.textContent = error.message; }
+}
+
+async function showPublicProvider(id) {
+  display('professional', `<section class="customer-view">${backHome()}<div id="provider-public" aria-live="polite">Cargando perfil…</div></section>`);
+  const panel = $('#provider-public');
+  try {
+    const [person] = await rpc('market_directory', { p_provider: id });
+    if (!person) { panel.textContent = 'Este perfil ya no está disponible.'; return; }
+    const offered = services.filter(service => [person.category_id,...person.secondary_category_ids].includes(service.category_id));
+    panel.innerHTML = `<article class="panel market-profile"><span class="market-avatar" aria-hidden="true">${esc(person.name.slice(0,2).toUpperCase())}</span>
+      <div><h1>${esc(person.name)}</h1><p>${esc(person.bio)}</p><p>${esc(person.experience_years)} años de experiencia · ${esc(person.rating ?? 'Sin calificaciones')}
+      ${person.status === 'verificado' ? ' · Verificado' : ''}${person.rating >= 4.7 ? ' · Destacado' : ''}${person.online ? ' · En línea' : ''}</p>
+      <p class="note">${esc(person.coverage.map(key => zones.find(zone => zone.id === key)?.name ?? key).join(', '))}</p>
+      ${customerProfile ? `<button class="btn secondary" data-action="favorite" data-id="${esc(id)}">Alternar favorito</button><p id="favorite-result" role="status"></p>` : ''}</div></article>
+      <h2 class="market-section-title">Reserva directa</h2><div class="market-grid">${offered.filter(s => serviceModes(s).includes('agendado')).map(service =>
+        `<article class="panel"><h3>${esc(service.name)}</h3>${serviceFacts(service)}<a class="btn primary"
+          href="?servicio=${encodeURIComponent(service.id)}&amp;profesional=${encodeURIComponent(id)}">Reservar</a></article>`).join('') || 'Consulta las modalidades del oficio.'}</div>
+      <h2 class="market-section-title">Portafolio y reseñas</h2><div class="market-grid">${[...person.portfolio,...person.reviews].map(entry =>
+        `<article class="panel"><h3>${esc(entry.title ?? `${entry.rating} de 5`)}</h3><p>${esc(entry.detail)}</p></article>`).join('') ||
+        '<p class="note">Todavía no hay publicaciones.</p>'}</div>`;
+  } catch (error) { panel.textContent = error.message; }
+}
+
 function draftServices() {
-  return services.filter(service => service.category_id === draft.categoryId && service.mode === draft.mode);
+  return services.filter(service => service.category_id === draft.categoryId && serviceModes(service).includes(draft.mode));
 }
 
 function progress() {
@@ -165,13 +234,14 @@ function serviceOptions(options, current, emptyLabel) {
 function serviceFacts(service) {
   if (!service) return '';
   return `<div class="customer-service-facts">
-    <span>Desde ${usd(service.base_price)} · ${esc(UNITS[service.unit] ?? service.unit)}</span>
+    <span>${usd(Number(service.base_price)+Number(service.extra_fee ?? 0))}${service.price_ceiling ? ` – ${usd(service.price_ceiling)}` : ''} · ${esc(UNITS[service.unit] ?? service.unit)}</span>
     <span>${ico('cal')} ${esc(service.duration_minutes)} min estimados</span>
+    ${service.requires_credential ? '<span>Requiere acreditación profesional</span>' : ''}
   </div>${service.description ? `<p class="note">${esc(service.description)}</p>` : ''}`;
 }
 
 function serviceForm() {
-  const available = categories.filter(category => services.some(service => service.category_id === category.id && service.mode === draft.mode));
+  const available = categories.filter(category => services.some(service => service.category_id === category.id && serviceModes(service).includes(draft.mode)));
   const matching = draftServices();
   return `<h1 id="request-title">Elige el servicio</h1>
     <form id="request-form" data-form="service">
@@ -218,6 +288,8 @@ function questionsForm() {
       <label class="field"><span>Notas adicionales <small>(opcional)</small></span>
         <textarea name="notes" rows="3" maxlength="1000" placeholder="Información que ayude al profesional">${esc(draft.details.notes)}</textarea>
       </label>
+      ${customerProfile ? `<label class="field"><span>Foto opcional</span><input type="file" name="photo" accept="image/jpeg,image/png,image/webp"></label>
+        ${draft.photo ? `<p class="note">Archivo seleccionado · ${esc(draft.photo.name)}</p>` : ''}` : ''}
       <div class="actions"><button type="submit" class="btn primary">Continuar</button></div>
     </form>`;
 }
@@ -248,6 +320,8 @@ function locationForm() {
   const canReview = !scheduled || draft.slots.some(slot => slot.available);
   return `<h1 id="request-title">Ubicación y contacto</h1>
     <form id="request-form" data-form="location">
+      ${savedAddresses.length ? `<label class="field"><span>Direcciones guardadas</span><select name="saved">${serviceOptions(savedAddresses,'','Elige una dirección guardada')}</select></label>` : ''}
+      <label class="field"><span>Sector</span><select name="zone">${serviceOptions(zones,draft.zone,'Selecciona un sector de Quito')}</select></label>
       <label class="field"><span>Dirección en Quito</span>
         <input name="address" autocomplete="street-address" minlength="3" maxlength="500" required
           placeholder="Calle, número y sector" value="${esc(draft.address)}">
@@ -268,11 +342,11 @@ function locationForm() {
         <label class="field"><span>Teléfono o WhatsApp</span><input name="phone" type="tel" autocomplete="tel" value="${esc(draft.phone)}"
           placeholder="099 123 4567" minlength="7" maxlength="25" required></label>
       </div>
-      ${scheduled && !signedIn ? '<p class="note">Para agendar, inicia sesión o crea una cuenta. Conservaremos los datos que ingresaste en esta página.</p>' : ''}
+      ${draft.mode !== 'emergencia' && !signedIn ? '<p class="note">Inicia sesión o crea una cuenta. Conservaremos los datos de esta solicitud.</p>' : ''}
       ${formError()}
       <div class="actions">
-        ${scheduled && !signedIn
-          ? button('Iniciar sesión para agendar', 'resume-auth', 'primary')
+        ${draft.mode !== 'emergencia' && !signedIn
+          ? button('Iniciar sesión para continuar', 'resume-auth', 'primary')
           : `<button id="location-next" type="submit" class="btn primary" ${canReview ? '' : 'disabled'}>Revisar solicitud</button>`}
       </div>
     </form>`;
@@ -283,6 +357,7 @@ function saveLocation(form) {
   draft.address = String(data.get('address') ?? '').trim();
   draft.name = String(data.get('name') ?? '').trim();
   draft.phone = String(data.get('phone') ?? '').trim();
+  draft.zone = String(data.get('zone') ?? '');
   const nextDate = String(data.get('date') ?? '');
   if (nextDate !== draft.date) {
     draft.date = nextDate;
@@ -304,7 +379,8 @@ async function refreshSlots() {
   draft.scheduledAt = '';
   updateSlots();
   try {
-    const result = await rpc('taken_slots', { p_service_id: serviceId, p_date: date });
+    const result = await rpc('market_available_slots', { p_service_id: serviceId, p_date: date,
+      p_zone: draft.zone || null, p_provider: draft.providerId || null });
     if (draft?.slotLookup !== lookup || date !== draft.date || serviceId !== draft.serviceId) return;
     draft.slots = result ?? [];
     draft.slotState = 'loaded';
@@ -371,11 +447,14 @@ function reviewForm() {
   return `<h1 id="request-title">Revisa tu solicitud</h1>
     <dl class="customer-summary">${rows.map(([key, value]) => summaryRow(key, value)).join('')}</dl>
     ${draft.quote ? moneyBreakdown(draft.quote) + `<p class="note">${esc(note)}</p>` : draft.busy ? '<p class="note" role="status">Calculando el precio estimado…</p>' : ''}
+    <p class="note">El pago se coordinará con el profesional.</p>
+    <form class="market-search" data-form="coupon"><label class="field"><span>Cupón (opcional)</span><input name="coupon" maxlength="24" value="${esc(draft.coupon)}"></label>
+      <button class="btn secondary" type="submit" ${draft.busy ? 'disabled' : ''}>Aplicar cupón</button></form>
     ${formError()}
     <div class="actions">
       ${draft.quote
         ? `<button type="button" class="btn primary" data-action="submit" ${draft.busy ? 'disabled' : ''}>
-          ${draft.busy ? 'Enviando…' : draft.mode === 'emergencia' ? 'Solicitar asistencia' : 'Solicitar cita'}
+          ${draft.busy ? 'Enviando…' : draft.mode === 'emergencia' ? 'Solicitar asistencia' : 'Enviar solicitud'}
         </button>`
         : draft.busy ? '' : button('Volver a cotizar', 'quote', 'primary')}
     </div>`;
@@ -388,7 +467,7 @@ async function loadQuote(message = '') {
   draft.busy = true;
   renderStep();
   try {
-    const quote = await rpc('market_quote', { p_service_id: draft.serviceId });
+    const quote = await rpc('market_price_preview', { p_service_id: draft.serviceId, p_coupon: draft.coupon || null });
     if (draft?.quoteLookup !== lookup || draft.step !== 3 || view !== 'request') return;
     draft.quote = quote;
   } catch (error) {
@@ -411,9 +490,18 @@ async function submitOrder() {
       lat: draft.lat, lng: draft.lng, scheduled_at: draft.scheduledAt || null,
       guest_name: draft.name, guest_phone: draft.phone, request_id: draft.requestId,
       quoted_total: Number(draft.quote.total_amount),
+      request_mode: draft.mode, zone_id: draft.zone || null, provider_id: draft.providerId || null, coupon: draft.coupon || null,
     });
+    let photoNotice = '';
+    if (currentDraft.photo && customerProfile) {
+      try {
+        const row=await marketRows(sb.from('orders').select('id').eq('ref',result.ref).single());
+        const path=await uploadMarketMedia(currentDraft.photo,customerProfile.id,row.id,'imagen');
+        await marketAction('foto',row.id,{ data:{path} });
+      } catch (error) { photoNotice=`El pedido quedó registrado. ${error.message} Puedes adjuntar la foto desde Mis pedidos.`; }
+    }
     if (draft !== currentDraft || view !== 'request') return;
-    confirmation = { result, serviceName: activeService().name };
+    confirmation = { result, serviceName: activeService().name, photoNotice };
     showConfirmation();
   } catch (error) {
     if (draft !== currentDraft || view !== 'request') return;
@@ -422,7 +510,7 @@ async function submitOrder() {
     if (error.code === 'quote_changed') {
       draft.quote = null;
       await loadQuote('El precio cambió. Revisa el nuevo estimado antes de confirmar.');
-    } else if (error.code === 'login_required' && draft.mode === 'agendado') {
+    } else if (error.code === 'login_required' && draft.mode !== 'emergencia') {
       customerProfile = null;
       draft.step = 2;
       showAuth(true);
@@ -449,19 +537,20 @@ function trackingUrl(ref, token) {
 }
 
 function orderStatus(status) {
-  return `<span class="badge ${esc(status)}">${esc(ST[status] ?? status)}</span>`;
+  return `<span class="badge ${esc(status)}">${esc(marketLabel(status))}</span>`;
 }
 
 function showConfirmation() {
-  const { result, serviceName } = confirmation;
+  const { result, serviceName, photoNotice } = confirmation;
   const support = supportLink(result.ref);
   display('confirmation', `<div class="customer-narrow customer-view">
     <div class="panel">
       <span class="customer-success-symbol">${ico('check')}</span>
       <h1>Recibimos tu solicitud</h1>
       <p class="note">${esc(serviceName)} · El equipo revisará la solicitud y se pondrá en contacto contigo.</p>
+      ${photoNotice ? `<p class="notice">${esc(photoNotice)}</p>` : ''}
       <div class="customer-ref"><span>Referencia del pedido</span><strong>${esc(result.ref)}</strong></div>
-      <div class="customer-order-heading"><span>Estado del servicio</span>${orderStatus(result.status)}</div>
+      <div class="customer-order-heading"><span>Estado del servicio</span>${orderStatus(result.flow_status || result.status)}</div>
       ${moneyBreakdown(result)}
       ${result.tracking_token ? `<div class="customer-track-details">
         <p>Guarda el enlace o la clave privada para seguir este pedido.</p>
@@ -469,7 +558,7 @@ function showConfirmation() {
         <p class="note" id="copy-status" role="status"></p>
       </div>` : ''}
       <div class="actions">
-        ${result.tracking_token ? button('Ver seguimiento', 'track-confirmation', 'primary') : button('Ver mis pedidos', 'account', 'primary')}
+        ${result.tracking_token ? button('Ver seguimiento', 'track-confirmation', 'primary') : '<a class="btn primary" href="workspace.html">Abrir mis pedidos</a>'}
         ${result.tracking_token ? button('Copiar enlace de seguimiento', 'copy-tracking') : ''}
         ${support ? `<a class="btn secondary" href="${esc(support)}" target="_blank" rel="noopener noreferrer">${ico('chat')} WhatsApp</a>` : ''}
         ${button('Volver al inicio', 'home', 'ghost')}
@@ -530,7 +619,7 @@ async function loadTracking(ref, token) {
         ${summaryRow('Referencia', result.ref)}
         ${result.scheduled_at ? summaryRow('Fecha y hora', fdate(result.scheduled_at)) : ''}
         ${summaryRow('Total', usd(result.total_amount))}
-        ${summaryRow('Pago', PAYMENT[result.payment_status] ?? result.payment_status)}
+        ${summaryRow('Estado', marketLabel(result.flow_status || result.status))}
         ${result.updated_at ? summaryRow('Última actualización', fdate(result.updated_at)) : ''}
       </dl>
       ${support ? `<a class="btn secondary" href="${esc(support)}" target="_blank" rel="noopener noreferrer">${ico('chat')} Consultar por WhatsApp</a>` : ''}`;
@@ -581,7 +670,7 @@ function orderCard(order) {
       <p><strong>${esc(order.ref)}</strong> · ${usd(order.total_amount ?? order.price)}</p>
       <p class="note">${order.scheduled_at ? fdate(order.scheduled_at) : fdate(order.created_at)}</p>
       <p class="note">${esc(order.address)}</p>
-      <p class="note">Pago · ${esc(PAYMENT[order.payment_status] ?? order.payment_status)}</p>
+      <p class="note">El pago se coordinará con el profesional.</p>
     </div>
     <div class="actions">
       ${order.status === 'nuevo' && order.payment_status === 'pendiente' ? `<button type="button" class="btn secondary" data-action="cancel-order" data-id="${esc(order.id)}">Cancelar pedido</button>` : ''}
@@ -670,6 +759,8 @@ function saveDetails(form) {
   const notes = String(data.get('notes') ?? '').trim();
   if (notes) details.notes = notes;
   draft.details = details;
+  const photo=data.get('photo');
+  if (photo?.size) draft.photo=photo;
 }
 
 function back() {
@@ -694,8 +785,23 @@ document.addEventListener('click', event => {
     case 'home': showHome(); break;
     case 'reload': catalogState = 'loading'; showHome({ focus: false }); loadCatalog(); break;
     case 'schedule': begin('agendado'); break;
+    case 'quote-request': begin('cotizacion'); break;
     case 'emergency': begin('emergencia'); break;
-    case 'category': begin(null, control.dataset.id); break;
+    case 'category': showCategory(control.dataset.id); break;
+    case 'request-service': {
+      const service = services.find(item => item.id === control.dataset.id);
+      if (service) begin(control.dataset.mode || serviceModes(service)[0], service.category_id, { serviceId: service.id });
+      break;
+    }
+    case 'public-provider': showPublicProvider(control.dataset.id); break;
+    case 'favorite': {
+      const message=$('#favorite-result');
+      control.disabled=true;
+      marketAction('favorito',null,{title:'Perfil guardado',data:{provider_id:control.dataset.id}})
+        .then(()=>{message.textContent='Favoritos actualizados.';}).catch(error=>{message.textContent=error.message;})
+        .finally(()=>{control.disabled=false;});
+      break;
+    }
     case 'back': back(); break;
     case 'locate': locate(); break;
     case 'clear-location': draft.lat = null; draft.lng = null; locationMessage('GPS opcional'); break;
@@ -719,10 +825,12 @@ customerApp.addEventListener('change', event => {
   if (draft.step === 0) {
     if (name === 'mode') {
       draft.mode = value;
+      draft.providerId = '';
       if (!draftServices().length) draft.categoryId = '';
       draft.serviceId = '';
     } else if (name === 'category') {
       draft.categoryId = value;
+      draft.providerId = '';
       draft.serviceId = '';
     } else if (name === 'service') {
       draft.serviceId = value;
@@ -733,7 +841,16 @@ customerApp.addEventListener('change', event => {
     if (!draft.serviceId && draftServices().length === 1) draft.serviceId = draftServices()[0].id;
     renderStep({ focus: false });
     customerApp.querySelector(`[name="${name}"]${name === 'mode' ? ':checked' : ''}`)?.focus();
-  } else if (draft.step === 2 && name === 'date') {
+  } else if (draft.step===2 && name==='saved') {
+    const entry=savedAddresses.find(item=>item.id===value);
+    if (entry) {
+      saveLocation($('#request-form'));
+      draft.address=entry.detail;
+      draft.zone=entry.data?.zone_id || '';
+      renderStep({focus:false});
+      if (draft.date) refreshSlots();
+    }
+  } else if (draft.step === 2 && ['date','zone'].includes(name) && draft.mode === 'agendado') {
     saveLocation($('#request-form'));
     if (value && !event.target.validity.valid) {
       updateSlots();
@@ -751,6 +868,12 @@ customerApp.addEventListener('submit', event => {
   if (kind === 'track') {
     const data = new FormData(event.target);
     loadTracking(String(data.get('ref')).trim(), String(data.get('token')).trim());
+  } else if (kind === 'search') {
+    searchCatalog(String(new FormData(event.target).get('search')));
+  } else if (kind === 'coupon') {
+    draft.coupon = String(new FormData(event.target).get('coupon')).trim();
+    draft.quote = null;
+    loadQuote();
   } else if (kind === 'service' && activeService()) {
     draft.step = 1;
     renderStep();
@@ -760,7 +883,7 @@ customerApp.addEventListener('submit', event => {
     renderStep();
   } else if (kind === 'location') {
     saveLocation(event.target);
-    if (draft.mode === 'agendado' && !customerProfile) return showAuth(true);
+    if (draft.mode !== 'emergencia' && !customerProfile) return showAuth(true);
     if (draft.mode === 'agendado' && !draft.scheduledAt) return;
     if (draft.address.length < 3 || draft.name.length < 2 || !wa(draft.phone)) {
       draft.error = 'Revisa la dirección, el nombre y el número de contacto.';
@@ -793,6 +916,8 @@ async function startCustomer() {
     }
     profile().then(me => {
       customerProfile = me;
+      if (me) marketRows(sb.from('market_activity').select('id,title,detail,data').eq('kind','direccion').eq('owner_id',me.id))
+        .then(rows=>{savedAddresses=rows.map(row=>({...row,name:row.title}));}).catch(()=>{});
       $('#nav [data-action="account"]').textContent = me ? 'Mis pedidos' : 'Mi cuenta';
       if (me && view === 'request' && !draft.name && !draft.phone && draft.step < 2) {
         draft.name = me.full_name ?? '';
@@ -803,6 +928,12 @@ async function startCustomer() {
     });
   }
   await loadCatalog();
+  if (!ref && view === 'home' && catalogState === 'loaded') {
+    const url = new URLSearchParams(location.search);
+    const service = services.find(item => item.id === url.get('servicio'));
+    if (service) begin(serviceModes(service)[0], service.category_id, { serviceId: service.id,
+      providerId: url.get('profesional') || '', address: url.get('direccion') || '', zone: url.get('sector') || '' });
+  }
 }
 
 startCustomer();

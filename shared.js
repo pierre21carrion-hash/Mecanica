@@ -81,6 +81,8 @@ const ERRORS = {
   provider_unavailable: 'El profesional no está disponible para ese servicio u horario.',
   invalid_transition: 'El estado del pedido o del pago no permite este cambio.',
   configuration_unavailable: 'Todavía falta conectar la aplicación a Supabase.',
+  coupon_invalid: 'El cupón no está vigente.',
+  cancellation_window: 'La cita ya está dentro del plazo de cancelación. Contacta a operaciones.',
   service_unavailable: 'El servicio no responde por el momento. Intenta de nuevo.',
 };
 
@@ -130,8 +132,9 @@ function moneyBreakdown(quote, { operations = false } = {}) {
     <dt>${esc(label)}</dt><dd>${esc(usd(amount))}</dd></div>`;
   return `<dl class="price-lines">${line('Servicio', quote.base_amount)}
     ${line('Recargos', quote.extra_amount)}${line('Subtotal', quote.subtotal_amount)}
-    ${operations ? `${line(`Comisión (${quote.platform_fee_pct ?? '—'} %)`, quote.platform_fee_amount)}
-      ${line('Neto del profesional', quote.provider_payout_amount)}` : ''}
+    ${quote.discount_amount > 0 ? line('Descuento ya aplicado', quote.discount_amount) : ''}
+    ${operations ? `${line(`Comisión estimada (${quote.platform_fee_pct ?? '—'} %)`, quote.platform_fee_amount)}
+      ${line('Neto estimado del profesional', quote.provider_payout_amount)}` : ''}
     ${line('Total al cliente', quote.total_amount, 'price-total')}</dl>`;
 }
 
