@@ -1,0 +1,921 @@
+-- Onboard the original or audited Auto Asistencia schema. Execute after the baseline on empty databases.
+begin;
+
+create schema if not exists extensions;
+create extension if not exists btree_gist with schema extensions;
+set local search_path = public, extensions, pg_catalog;
+
+create schema market_private;
+revoke all on schema market_private from public, anon, authenticated;
+grant usage on schema market_private to anon, authenticated;
+alter default privileges in schema market_private revoke execute on functions from public;
+
+-- Legacy clients wrote directly to orders. This migration switches writes to the new RPCs.
+drop trigger if exists orders_guard_update on public.orders;
+drop function if exists public.guard_order_update();
+drop trigger if exists on_auth_user_created on auth.users;
+drop function if exists public.handle_new_user();
+drop policy if exists p_sel on public.profiles;
+drop policy if exists p_upd on public.profiles;
+drop policy if exists s_sel on public.services;
+drop policy if exists s_all on public.services;
+drop policy if exists o_sel on public.orders;
+drop policy if exists o_ins on public.orders;
+drop policy if exists o_upd on public.orders;
+drop policy if exists o_cancel on public.orders;
+drop function if exists public.my_role();
+drop function if exists public.taken_slots(timestamptz, timestamptz);
+drop index if exists public.one_per_slot;
+
+alter table public.profiles drop constraint if exists profiles_role_check;
+alter table public.profiles add constraint profiles_role_check
+  check (role in ('client', 'provider', 'staff', 'admin'));
+
+create table market_private.settings (
+  singleton boolean primary key default true check (singleton),
+  commission_pct numeric(5,2) not null check (commission_pct between 0 and 100)
+);
+insert into market_private.settings (commission_pct) values (18);
+
+create function market_private.valid_questions(spec jsonb)
+returns boolean language plpgsql immutable set search_path = '' as $$
+declare
+  question jsonb;
+  answer jsonb;
+  keys text[] := '{}';
+begin
+  if jsonb_typeof(spec) <> 'array' or pg_column_size(spec) > 12000 then return false; end if;
+  if jsonb_array_length(spec) > 12 then return false; end if;
+  for question in select value from jsonb_array_elements(spec) loop
+    if jsonb_typeof(question) <> 'object'
+       or coalesce(question->>'key','') !~ '^[a-z][a-z0-9_]{0,31}$'
+       or question->>'key' = 'notes' or question->>'key' = any(keys)
+       or coalesce(jsonb_typeof(question->'label'),'') <> 'string'
+       or char_length(btrim(question->>'label')) not between 1 and 120
+       or coalesce(question->>'type','') not in ('select','text','number')
+       or (question ? 'required' and jsonb_typeof(question->'required') <> 'boolean')
+       or (question ? 'mode' and coalesce(question->>'mode','') not in ('agendado','emergencia'))
+       or exists (select 1 from jsonb_object_keys(question) as k
+                  where k not in ('key','label','type','required','mode','options','min','max')) then
+      return false;
+    end if;
+    keys := array_append(keys, question->>'key');
+    if question->>'type' = 'select' then
+      if coalesce(jsonb_typeof(question->'options'),'') <> 'array' then return false; end if;
+      if jsonb_array_length(question->'options') not between 1 and 16 then return false; end if;
+      for answer in select value from jsonb_array_elements(question->'options') loop
+        if jsonb_typeof(answer) <> 'string' or char_length(btrim(answer #>> '{}')) not between 1 and 120 then
+          return false;
+        end if;
+      end loop;
+    elsif question ? 'options' then
+      return false;
+    end if;
+    if question->>'type' = 'number' then
+      if (question ? 'min' and jsonb_typeof(question->'min') <> 'number')
+         or (question ? 'max' and jsonb_typeof(question->'max') <> 'number') then return false; end if;
+      if coalesce((question->>'min')::numeric, -1000000) > coalesce((question->>'max')::numeric, 1000000)
+         or coalesce((question->>'min')::numeric, -1000000) < -1000000
+         or coalesce((question->>'max')::numeric, 1000000) > 1000000 then return false; end if;
+    elsif question ? 'min' or question ? 'max' then
+      return false;
+    end if;
+  end loop;
+  return true;
+end $$;
+
+create table public.categories (
+  id text primary key check (id ~ '^[a-z][a-z0-9_-]{1,63}$'),
+  name text not null check (char_length(btrim(name)) between 2 and 120),
+  description text not null default '' check (char_length(description) <= 500),
+  active boolean not null default true,
+  commission_pct numeric(5,2) check (commission_pct between 0 and 100),
+  questions jsonb not null default '[]' check (market_private.valid_questions(questions))
+);
+
+insert into public.categories (id, name, description, questions) values
+('mecanica','Mecánica a domicilio','Diagnóstico y reparación de vehículos en Quito.',
+ '[{"key":"vehiculo","label":"Tipo de vehículo","type":"select","options":["Auto liviano","SUV o camioneta","Motocicleta","Vehículo de trabajo"],"required":true},{"key":"falla","label":"¿Qué falla notas?","type":"text","required":true,"mode":"emergencia"}]'),
+('detailing','Detailing a domicilio','Limpieza y cuidado de vehículos a domicilio.',
+ '[{"key":"vehiculo","label":"Tipo de vehículo","type":"select","options":["Auto liviano","SUV o camioneta","Motocicleta"],"required":true},{"key":"estado","label":"Estado de la superficie","type":"select","options":["Leve","Moderado","Intenso"]}]'),
+('plomeria','Plomería','Reparación de fugas, instalaciones y destapes.',
+ '[{"key":"instalacion","label":"¿Dónde está el problema?","type":"select","options":["Baño","Cocina","Patio o lavandería","Otra área"],"required":true},{"key":"llave","label":"¿Pudiste cerrar el paso de agua?","type":"select","options":["Sí","No","No sé"],"required":true,"mode":"emergencia"}]'),
+('electricidad','Electricidad','Diagnóstico e instalaciones eléctricas en hogares y negocios.',
+ '[{"key":"alcance","label":"Área afectada","type":"select","options":["Un punto o equipo","Una habitación","Toda la propiedad"],"required":true},{"key":"falla","label":"¿Qué ocurrió?","type":"text","required":true,"mode":"emergencia"}]'),
+('contratistas','Red de Contratistas','Visitas técnicas, remodelaciones y obras menores.',
+ '[{"key":"tipo_obra","label":"Tipo de trabajo","type":"select","options":["Pintura","Acabados","Adecuación de espacio","Otra obra menor"],"required":true},{"key":"superficie","label":"Superficie aproximada en m²","type":"number","min":1,"max":2500}]');
+
+alter table public.services
+  alter column branch drop not null,
+  alter column price drop not null,
+  alter column price drop default,
+  add column category_id text references public.categories(id),
+  add column description text not null default '' check (char_length(description) <= 500),
+  add column mode text not null default 'agendado' check (mode in ('emergencia','agendado')),
+  add column unit text not null default 'fijo' check (unit in ('fijo','por_hora','emergencia_base')),
+  add column base_price numeric(10,2) not null default 0 check (base_price between 0 and 100000),
+  add column extra_fee numeric(10,2) not null default 0 check (extra_fee between 0 and 100000),
+  add column duration_minutes integer not null default 90 check (duration_minutes between 15 and 480),
+  add column commission_pct numeric(5,2) check (commission_pct between 0 and 100),
+  add constraint services_mode_unit_check check (unit <> 'emergencia_base' or mode = 'emergencia');
+
+-- Preserve old IDs and a copy of the original price. Malformed historical prices require manual review.
+update public.services set
+  category_id = case branch when 'det' then 'detailing' else 'mecanica' end,
+  base_price = case when price between 0 and 100000 then price else 0 end,
+  active = active and coalesce(price between 0 and 100000, false);
+alter table public.services alter column category_id set not null;
+alter table public.services add constraint services_category_identity unique (id, category_id);
+alter table public.services add constraint services_current_identity check (
+  branch is not null or (id ~ '^[a-z][a-z0-9_-]{1,63}$' and char_length(btrim(name)) between 2 and 120)
+);
+create index services_category_idx on public.services (category_id, mode, active);
+
+insert into public.services
+  (id, category_id, name, description, mode, unit, base_price, extra_fee, duration_minutes)
+values
+  ('mec_diag','mecanica','Diagnóstico computarizado','Lectura de códigos y revisión de la falla.','agendado','fijo',20,0,60),
+  ('mec_aceite','mecanica','Cambio de aceite y filtro','Servicio de mantenimiento preventivo.','agendado','fijo',35,0,60),
+  ('mec_frenos','mecanica','Revisión de frenos','Inspección del sistema y diagnóstico.','agendado','fijo',60,0,90),
+  ('mec_bateria','mecanica','Batería y sistema de carga','Prueba de batería y alternador.','agendado','fijo',40,0,60),
+  ('mec_general','mecanica','Revisión general','Inspección de los sistemas principales del vehículo.','agendado','fijo',30,0,90),
+  ('mec_otro','mecanica','Consulta mecánica','Cotización para trabajos a medida.','agendado','fijo',0,0,60),
+  ('mec_emergencia','mecanica','Vehículo no arranca','Asistencia y diagnóstico inicial en el sitio.','emergencia','emergencia_base',25,5,60),
+  ('det_basico','detailing','Lavado básico exterior','Lavado de carrocería, vidrios y aros.','agendado','fijo',25,0,60),
+  ('det_completo','detailing','Lavado completo y aspirado','Limpieza exterior y aspirado interior.','agendado','fijo',45,0,90),
+  ('det_interior','detailing','Limpieza interior profunda','Limpieza de tapicería y superficies interiores.','agendado','fijo',35,0,120),
+  ('det_pulido','detailing','Pulido y abrillantado','Corrección ligera y acabado de la pintura.','agendado','fijo',80,0,180),
+  ('det_ceramico','detailing','Recubrimiento cerámico','Protección de la pintura con preparación previa.','agendado','fijo',150,0,180),
+  ('det_emergencia','detailing','Limpieza urgente por derrame','Atención de derrames recientes en el interior.','emergencia','emergencia_base',35,8,90),
+  ('plo_instalacion','plomeria','Instalación de grifería','Instalación o cambio de grifo, materiales aparte.','agendado','fijo',30,0,60),
+  ('plo_destape','plomeria','Destape de desagüe','Primera hora de mano de obra.','agendado','por_hora',35,0,90),
+  ('plo_emergencia','plomeria','Fuga activa de agua','Desplazamiento y diagnóstico inmediato.','emergencia','emergencia_base',30,8,60),
+  ('ele_punto','electricidad','Revisión de un punto eléctrico','Diagnóstico de tomacorriente o interruptor.','agendado','fijo',28,0,60),
+  ('ele_luminaria','electricidad','Instalación de luminaria','Instalación de equipo compatible existente.','agendado','fijo',32,0,60),
+  ('ele_emergencia','electricidad','Pérdida parcial de energía','Visita de diagnóstico por interrupción dentro del inmueble.','emergencia','emergencia_base',35,10,60),
+  ('con_visita','contratistas','Visita técnica de remodelación','Levantamiento y diagnóstico del alcance de obra.','agendado','fijo',40,0,90),
+  ('con_mantenimiento','contratistas','Mantenimiento menor','Primera hora de mano de obra para reparaciones pequeñas.','agendado','por_hora',38,0,90),
+  ('con_emergencia','contratistas','Cierre provisional de abertura','Revisión de puerta o ventana dañada y opciones de cierre provisional.','emergencia','emergencia_base',45,10,90)
+on conflict (id) do nothing;
+
+create table public.providers (
+  id uuid primary key default gen_random_uuid(),
+  profile_id uuid unique references public.profiles(id) on delete set null,
+  name text not null check (char_length(btrim(name)) between 2 and 120),
+  category_id text not null references public.categories(id),
+  secondary_category_ids text[] not null default '{}' check (cardinality(secondary_category_ids) <= 12),
+  city text not null default 'Quito' check (char_length(btrim(city)) between 2 and 100),
+  zone text not null check (char_length(btrim(zone)) between 2 and 120),
+  base_rate numeric(10,2) not null check (base_rate between 0 and 100000),
+  rating numeric(3,2) check (rating between 0 and 5),
+  status text not null default 'activo' check (status in ('activo','inactivo','verificado')),
+  phone text check (char_length(phone) <= 24),
+  whatsapp text check (char_length(whatsapp) <= 24),
+  commission_pct numeric(5,2) check (commission_pct between 0 and 100)
+);
+create index providers_category_idx on public.providers (category_id);
+create index providers_secondaries_idx on public.providers using gin (secondary_category_ids);
+
+-- Teams for prototype availability. Production must replace these rows with actual providers.
+insert into public.providers (name,category_id,zone,base_rate,status) values
+  ('Equipo demo · Taller Norte','mecanica','Norte de Quito',20,'activo'),
+  ('Equipo demo · Taller Sur','mecanica','Sur de Quito',22,'activo'),
+  ('Equipo demo · Detailing Quito','detailing','Centro-norte de Quito',25,'activo'),
+  ('Equipo demo · Plomería La Floresta','plomeria','Centro-norte de Quito',25,'activo'),
+  ('Equipo demo · Instalaciones El Valle','electricidad','Valle de Los Chillos',28,'activo'),
+  ('Equipo demo · Obras Quito','contratistas','Distrito Metropolitano de Quito',35,'activo');
+
+create function market_private.normalize_phone(value text)
+returns text language plpgsql immutable set search_path = '' as $$
+declare
+  digits text := regexp_replace(coalesce(value,''), '[^0-9]', '', 'g');
+begin
+  if coalesce(value,'') !~ '^[+0-9() .-]{7,24}$' then return null; end if;
+  if digits ~ '^0[2-7][0-9]{7}$' or digits ~ '^09[0-9]{8}$' then digits := '593' || substr(digits,2);
+  elsif digits ~ '^9[0-9]{8}$' then digits := '593' || digits;
+  elsif digits ~ '^00' then digits := substr(digits,3);
+  end if;
+  if digits !~ '^[1-9][0-9]{6,14}$' then return null; end if;
+  return digits;
+end $$;
+
+create function market_private.breakdown(base numeric, extra numeric, pct numeric)
+returns jsonb language sql immutable set search_path = '' as $$
+  select jsonb_build_object(
+    'base_amount', round(base,2), 'extra_amount', round(extra,2),
+    'subtotal_amount', round(base,2) + round(extra,2),
+    'platform_fee_pct', round(pct,2),
+    'platform_fee_amount', round((round(base,2) + round(extra,2)) * round(pct,2) / 100,2),
+    'provider_payout_amount', round(base,2) + round(extra,2)
+      - round((round(base,2) + round(extra,2)) * round(pct,2) / 100,2),
+    'total_amount', round(base,2) + round(extra,2)
+  )
+$$;
+
+alter table public.orders
+  drop constraint if exists orders_requester_check,
+  drop constraint if exists orders_address_check,
+  drop constraint if exists orders_price_check,
+  drop constraint if exists orders_service_fkey,
+  alter column user_id drop not null,
+  alter column branch drop not null,
+  add column if not exists guest_name text,
+  add column if not exists guest_phone text;
+alter table public.orders
+  add column category_id text references public.categories(id),
+  add column provider_id uuid references public.providers(id),
+  add column contact_name text,
+  add column contact_phone text,
+  add column is_emergency boolean,
+  add column scheduled_end_at timestamptz,
+  add column payment_status text not null default 'pendiente' check (
+    payment_status in ('pendiente','autorizado','pagado_al_profesional','reembolsado')
+  ),
+  add column base_amount numeric(10,2) check (base_amount between 0 and 100000),
+  add column extra_amount numeric(10,2) check (extra_amount between 0 and 100000),
+  add column catalog_fee_pct numeric(5,2) check (catalog_fee_pct between 0 and 100),
+  add column platform_fee_pct numeric(5,2) check (platform_fee_pct between 0 and 100),
+  add column subtotal_amount numeric(10,2) generated always as (base_amount + extra_amount) stored,
+  add column total_amount numeric(10,2) generated always as (base_amount + extra_amount) stored,
+  add column platform_fee_amount numeric(10,2) generated always as (
+    round((base_amount + extra_amount) * platform_fee_pct / 100, 2)
+  ) stored,
+  add column provider_payout_amount numeric(10,2) generated always as (
+    base_amount + extra_amount - round((base_amount + extra_amount) * platform_fee_pct / 100, 2)
+  ) stored,
+  add column updated_at timestamptz not null default now();
+
+update public.orders as target set
+  category_id = coalesce((select s.category_id from public.services s where s.id = target.service),
+                         case target.branch when 'det' then 'detailing' else 'mecanica' end),
+  is_emergency = (target.branch = 'emer'),
+  contact_name = coalesce(target.guest_name, (select p.full_name from public.profiles p where p.id = target.user_id)),
+  contact_phone = coalesce(target.guest_phone, (select p.phone from public.profiles p where p.id = target.user_id)),
+  base_amount = case when target.price between 0 and 100000 then target.price end,
+  extra_amount = case when target.price between 0 and 100000 then 0 end,
+  updated_at = coalesce(target.created_at, now());
+
+alter table public.orders
+  alter column category_id set not null,
+  alter column is_emergency set not null,
+  add constraint orders_current_fields_check check (
+    branch is not null or (
+      service is not null and base_amount is not null and extra_amount is not null
+      and platform_fee_pct is not null and catalog_fee_pct is not null
+      and char_length(btrim(address)) between 3 and 500
+      and contact_name is not null and char_length(btrim(contact_name)) between 2 and 100
+      and contact_phone is not null and contact_phone ~ '^[1-9][0-9]{6,14}$'
+      and ((lat is null and lng is null)
+           or (lat is not null and lng is not null and lat between -90 and 90 and lng between -180 and 180))
+      and ((is_emergency and scheduled_at is null and scheduled_end_at is null)
+           or (not is_emergency and user_id is not null and provider_id is not null and scheduled_at is not null
+               and scheduled_end_at is not null and scheduled_end_at > scheduled_at))
+      and ((user_id is not null and guest_name is null and guest_phone is null)
+           or (user_id is null and is_emergency and guest_name is not null and guest_phone is not null
+               and guest_name = contact_name and guest_phone = contact_phone))
+    )
+  ),
+  add constraint orders_service_fkey foreign key (service,category_id)
+    references public.services (id,category_id),
+  add constraint orders_provider_slot_overlap exclude using gist (
+    provider_id with =, tstzrange(scheduled_at,scheduled_end_at,'[)') with &&
+  ) where (provider_id is not null and scheduled_at is not null and scheduled_end_at is not null and status <> 'cancelado');
+
+create unique index orders_current_ref_unique on public.orders (ref) where branch is null;
+create index if not exists orders_user_created_idx on public.orders (user_id,created_at desc);
+create index orders_provider_created_idx on public.orders (provider_id,created_at desc);
+create index orders_category_created_idx on public.orders (category_id,created_at desc);
+create index orders_service_idx on public.orders (service,category_id);
+create index orders_legacy_slots_idx on public.orders (category_id,scheduled_at)
+  where branch is not null and provider_id is null and scheduled_at is not null and status <> 'cancelado';
+
+create table market_private.requests (
+  request_hash bytea primary key,
+  order_id uuid not null unique references public.orders(id) on delete cascade,
+  actor_id uuid references auth.users(id) on delete cascade,
+  phone_hash bytea not null,
+  created_at timestamptz not null default now()
+);
+create index requests_rate_phone_idx on market_private.requests (phone_hash,created_at) where actor_id is null;
+create index requests_rate_actor_idx on market_private.requests (actor_id,created_at) where actor_id is not null;
+
+create table market_private.order_events (
+  id bigint generated always as identity primary key,
+  order_id uuid not null references public.orders(id),
+  actor_id uuid not null,
+  changes jsonb not null,
+  created_at timestamptz not null default now()
+);
+create index order_events_order_idx on market_private.order_events (order_id,created_at);
+
+create function market_private.handle_new_user()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  insert into public.profiles (id,full_name,phone)
+  values (new.id, left(new.raw_user_meta_data->>'full_name',100), left(new.raw_user_meta_data->>'phone',24))
+  on conflict (id) do nothing;
+  return new;
+end $$;
+insert into public.profiles (id,full_name,phone)
+select id, left(raw_user_meta_data->>'full_name',100), left(raw_user_meta_data->>'phone',24) from auth.users
+on conflict (id) do nothing;
+create trigger on_auth_user_created after insert on auth.users
+  for each row execute function market_private.handle_new_user();
+
+create function market_private.current_role()
+returns text language sql stable security definer set search_path = '' as $$
+  select role from public.profiles where id = (select auth.uid())
+$$;
+
+create function market_private.validate_answers(details jsonb, questions jsonb, mode text)
+returns void language plpgsql immutable set search_path = '' as $$
+declare
+  question jsonb;
+  entry jsonb;
+  recognized text[] := array['notes'];
+  key text;
+  value_type text;
+  answer_text text;
+  answer_number numeric;
+begin
+  if coalesce(jsonb_typeof(details),'') <> 'object' or octet_length(details::text) > 8192 then
+    raise exception 'validation_failed';
+  end if;
+  if details ? 'notes' and (jsonb_typeof(details->'notes') <> 'string'
+                             or char_length(details->>'notes') > 1000) then
+    raise exception 'validation_failed';
+  end if;
+  for question in
+    select value from jsonb_array_elements(questions) where not (value ? 'mode') or value->>'mode' = mode
+  loop
+    key := question->>'key';
+    recognized := array_append(recognized,key);
+    entry := details->key;
+    if entry is null then
+      if coalesce((question->>'required')::boolean,false) then raise exception 'validation_failed'; end if;
+      continue;
+    end if;
+    value_type := question->>'type';
+    if value_type = 'number' then
+      if jsonb_typeof(entry) <> 'number' then raise exception 'validation_failed'; end if;
+      answer_number := (entry #>> '{}')::numeric;
+      if answer_number not between coalesce((question->>'min')::numeric,-1000000)
+                               and coalesce((question->>'max')::numeric,1000000) then
+        raise exception 'validation_failed';
+      end if;
+    else
+      if jsonb_typeof(entry) <> 'string' then raise exception 'validation_failed'; end if;
+      answer_text := btrim(entry #>> '{}');
+      if char_length(answer_text) not between 1 and 500 then raise exception 'validation_failed'; end if;
+      if value_type = 'select' and not (question->'options' ? (entry #>> '{}')) then
+        raise exception 'validation_failed';
+      end if;
+    end if;
+  end loop;
+  if exists (select 1 from jsonb_object_keys(details) as k where k <> all(recognized)) then
+    raise exception 'validation_failed';
+  end if;
+end $$;
+
+create function market_private.fetch_service(target_id text)
+returns public.services language plpgsql stable set search_path = '' as $$
+declare
+  item public.services%rowtype;
+begin
+  if char_length(target_id) not between 1 and 100 then raise exception 'validation_failed'; end if;
+  select s.* into item from public.services s join public.categories c on c.id = s.category_id
+  where s.id = target_id and s.active and c.active;
+  if not found then raise exception 'catalog_unavailable'; end if;
+  return item;
+end $$;
+
+create function market_private.catalog_rate(item public.services)
+returns numeric language sql stable set search_path = '' as $$
+  select coalesce(item.commission_pct, c.commission_pct, settings.commission_pct)
+  from public.categories c cross join market_private.settings settings where c.id = item.category_id
+$$;
+
+create function market_private.quote(target_id text)
+returns jsonb language plpgsql stable security definer set search_path = '' as $$
+declare
+  item public.services%rowtype := market_private.fetch_service(target_id);
+begin
+  return market_private.breakdown(item.base_price,item.extra_fee,market_private.catalog_rate(item));
+end $$;
+
+create function market_private.provider_eligible(provider public.providers, category text)
+returns boolean language sql immutable set search_path = '' as $$
+  select provider.status in ('activo','verificado') and
+    (provider.category_id = category or provider.secondary_category_ids @> array[category])
+$$;
+
+create function market_private.provider_fits(provider uuid, category text, slot_start timestamptz,
+                                              slot_end timestamptz, ignore_order uuid)
+returns boolean language sql stable set search_path = '' as $$
+  select not exists (
+    select 1 from public.orders o
+    where o.status <> 'cancelado' and o.id is distinct from ignore_order
+      and o.scheduled_at is not null
+      and (
+        (o.provider_id = provider and o.scheduled_end_at is not null
+          and tstzrange(o.scheduled_at,o.scheduled_end_at,'[)') && tstzrange(slot_start,slot_end,'[)'))
+        or (o.branch is not null and o.provider_id is null and o.category_id = category
+          and tstzrange(o.scheduled_at,o.scheduled_at + interval '90 minutes','[)') && tstzrange(slot_start,slot_end,'[)'))
+      )
+  )
+$$;
+
+create function market_private.slot_options(slot_day date, duration integer)
+returns table (slot_at timestamptz, slot_end_at timestamptz)
+language sql stable set search_path = '' as $$
+  select proposed.starts_at, proposed.ends_at
+  from (
+    select ((slot_day + t) at time zone 'America/Guayaquil') as starts_at,
+      ((slot_day + t + make_interval(mins => duration)) at time zone 'America/Guayaquil') as ends_at
+    from unnest(array[time '08:00',time '09:30',time '11:00',time '14:00',time '15:30',time '17:00']) as t
+  ) proposed
+  where slot_day between (now() at time zone 'America/Guayaquil')::date
+    and (now() at time zone 'America/Guayaquil')::date + 30
+    and extract(isodow from slot_day) < 7
+    and proposed.starts_at > now()
+    and proposed.ends_at <= ((slot_day + time '18:30') at time zone 'America/Guayaquil')
+$$;
+
+create function market_private.slots(target_id text, slot_day date)
+returns table (slot_at timestamptz, available boolean)
+language plpgsql stable security definer set search_path = '' as $$
+declare
+  item public.services%rowtype := market_private.fetch_service(target_id);
+begin
+  if item.mode <> 'agendado' or slot_day is null then raise exception 'validation_failed'; end if;
+  return query
+    select opts.slot_at, exists (
+      select 1 from public.providers p
+      where market_private.provider_eligible(p,item.category_id)
+        and market_private.provider_fits(p.id,item.category_id,opts.slot_at,opts.slot_end_at,null)
+    )
+    from market_private.slot_options(slot_day,item.duration_minutes) opts
+    order by opts.slot_at;
+end $$;
+
+create function market_private.order_result(order_row public.orders)
+returns jsonb language sql immutable set search_path = '' as $$
+  select jsonb_build_object(
+    'ref', order_row.ref,
+    'status', order_row.status,
+    'payment_status', order_row.payment_status,
+    'is_emergency', order_row.is_emergency,
+    'scheduled_at', order_row.scheduled_at,
+    'updated_at', order_row.updated_at,
+    'base_amount', order_row.base_amount,
+    'extra_amount', order_row.extra_amount,
+    'subtotal_amount', order_row.subtotal_amount,
+    'total_amount', order_row.total_amount,
+    'platform_fee_pct', order_row.platform_fee_pct,
+    'platform_fee_amount', order_row.platform_fee_amount,
+    'provider_payout_amount', order_row.provider_payout_amount
+  )
+$$;
+
+create function market_private.create_order(payload jsonb)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  actor uuid := (select auth.uid());
+  requester public.profiles%rowtype;
+  item public.services%rowtype;
+  assigned public.providers%rowtype;
+  created public.orders%rowtype;
+  previous market_private.requests%rowtype;
+  request_key bytea;
+  phone_key bytea;
+  customer_name text;
+  customer_phone text;
+  street text;
+  start_at timestamptz;
+  end_at timestamptz;
+  latitude numeric;
+  longitude numeric;
+  catalog_pct numeric;
+  mode_answers jsonb;
+  result jsonb;
+begin
+  if coalesce(jsonb_typeof(payload),'') <> 'object' or octet_length(payload::text) > 12288 then
+    raise exception 'validation_failed';
+  end if;
+  if exists (select 1 from jsonb_object_keys(payload) k where k not in (
+     'service_id','details','address','lat','lng','scheduled_at','guest_name','guest_phone','request_id','quoted_total'
+   )) or coalesce(payload->>'request_id','') !~* '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$' then
+    raise exception 'validation_failed';
+  end if;
+  request_key := sha256(lower(payload->>'request_id')::bytea);
+  perform pg_advisory_xact_lock(hashtextextended('market-request:' || lower(payload->>'request_id'),0));
+  select * into previous from market_private.requests where request_hash = request_key;
+  if found then
+    if previous.actor_id is distinct from actor then raise exception 'access_denied' using errcode = '42501'; end if;
+    select * into strict created from public.orders where id = previous.order_id;
+    result := market_private.order_result(created);
+    if actor is null then result := result || jsonb_build_object('tracking_token',lower(payload->>'request_id')); end if;
+    return result;
+  end if;
+
+  if coalesce(jsonb_typeof(payload->'service_id'),'') <> 'string'
+     or coalesce(jsonb_typeof(payload->'address'),'') <> 'string'
+     or char_length(btrim(payload->>'address')) not between 3 and 500 then
+    raise exception 'validation_failed';
+  end if;
+  street := btrim(payload->>'address');
+  select s.* into item from public.services s join public.categories c on c.id = s.category_id
+  where s.id = payload->>'service_id' and s.active and c.active
+  for share of s,c;
+  if not found then raise exception 'catalog_unavailable'; end if;
+  if actor is null and item.mode <> 'emergencia' then raise exception 'login_required'; end if;
+  if actor is not null then
+    select * into requester from public.profiles where id = actor;
+    if not found then raise exception 'access_denied' using errcode = '42501'; end if;
+  end if;
+
+  if coalesce(jsonb_typeof(payload->'guest_name'),'null') not in ('string','null')
+     or coalesce(jsonb_typeof(payload->'guest_phone'),'null') not in ('string','null') then
+    raise exception 'invalid_contact';
+  end if;
+  customer_name := btrim(coalesce(nullif(payload->>'guest_name',''),requester.full_name,''));
+  customer_phone := market_private.normalize_phone(coalesce(nullif(payload->>'guest_phone',''),requester.phone));
+  if char_length(customer_name) not between 2 and 100 or customer_phone is null then
+    raise exception 'invalid_contact';
+  end if;
+  phone_key := sha256(customer_phone::bytea);
+  if actor is null then
+    perform pg_advisory_xact_lock(hashtextextended('market-guest:' || customer_phone,0));
+    if (select count(*) from market_private.requests where actor_id is null and phone_hash = phone_key
+        and created_at > now() - interval '20 minutes') >= 3 then raise exception 'rate_limited'; end if;
+  else
+    perform pg_advisory_xact_lock(hashtextextended('market-actor:' || actor::text,0));
+    if (select count(*) from market_private.requests where actor_id = actor
+        and created_at > now() - interval '20 minutes') >= 8 then raise exception 'rate_limited'; end if;
+  end if;
+
+  if coalesce(jsonb_typeof(payload->'lat'),'null') = 'number' and jsonb_typeof(payload->'lng') = 'number' then
+    latitude := (payload->>'lat')::numeric;
+    longitude := (payload->>'lng')::numeric;
+    if latitude not between -90 and 90 or longitude not between -180 and 180 then raise exception 'validation_failed'; end if;
+  elsif coalesce(jsonb_typeof(payload->'lat'),'null') <> 'null' or coalesce(jsonb_typeof(payload->'lng'),'null') <> 'null' then
+    raise exception 'validation_failed';
+  end if;
+  mode_answers := coalesce(payload->'details','{}'::jsonb);
+  perform market_private.validate_answers(mode_answers,
+    (select questions from public.categories where id = item.category_id),item.mode);
+  if payload ? 'quoted_total' then
+    if jsonb_typeof(payload->'quoted_total') <> 'number' then raise exception 'validation_failed'; end if;
+    if (payload->>'quoted_total')::numeric <> item.base_price + item.extra_fee then raise exception 'quote_changed'; end if;
+  end if;
+  catalog_pct := market_private.catalog_rate(item);
+
+  if item.mode = 'agendado' then
+    if coalesce(payload->>'scheduled_at','') !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(:[0-9]{2}(\.[0-9]{1,6})?)?(Z|[+-][0-9]{2}:[0-9]{2})$' then
+      raise exception 'validation_failed';
+    end if;
+    begin
+      start_at := (payload->>'scheduled_at')::timestamptz;
+    exception when invalid_datetime_format or datetime_field_overflow or sqlstate '22009' then raise exception 'validation_failed';
+    end;
+    select slot_end_at into end_at
+    from market_private.slot_options((start_at at time zone 'America/Guayaquil')::date,item.duration_minutes)
+    where slot_at = start_at;
+    if not found then raise exception 'slot_unavailable'; end if;
+
+    -- Serialize the small prototype's reserve/reassign operations. The exclusion constraint
+    -- additionally protects across concurrent writes and future integrations.
+    perform pg_advisory_xact_lock(603051,1);
+    select p.* into assigned from public.providers p
+    where market_private.provider_eligible(p,item.category_id)
+      and market_private.provider_fits(p.id,item.category_id,start_at,end_at,null)
+    order by (p.category_id = item.category_id) desc,(p.status = 'verificado') desc,p.id limit 1;
+    if not found then raise exception 'slot_unavailable'; end if;
+  elsif coalesce(jsonb_typeof(payload->'scheduled_at'),'null') <> 'null' then
+    raise exception 'validation_failed';
+  end if;
+
+  insert into public.orders (
+    ref,user_id,service,category_id,provider_id,details,address,lat,lng,scheduled_at,scheduled_end_at,
+    is_emergency,contact_name,contact_phone,guest_name,guest_phone,base_amount,extra_amount,catalog_fee_pct,platform_fee_pct
+  )
+  values (
+    'QT-' || upper(substr(replace(gen_random_uuid()::text,'-',''),1,16)),
+    actor,item.id,item.category_id,assigned.id,mode_answers,street,latitude,longitude,start_at,end_at,
+    item.mode = 'emergencia',customer_name,customer_phone,
+    case when actor is null then customer_name end,case when actor is null then customer_phone end,
+    item.base_price,item.extra_fee,catalog_pct,coalesce(assigned.commission_pct,catalog_pct)
+  )
+  returning * into created;
+  insert into market_private.requests (request_hash,order_id,actor_id,phone_hash)
+  values (request_key,created.id,actor,phone_key);
+  result := market_private.order_result(created);
+  if actor is null then result := result || jsonb_build_object('tracking_token',lower(payload->>'request_id')); end if;
+  return result;
+exception when exclusion_violation then raise exception 'slot_unavailable';
+end $$;
+
+create function market_private.track_order(reference text, token uuid)
+returns jsonb language sql stable security definer set search_path = '' as $$
+  select jsonb_build_object(
+    'ref',o.ref, 'status',o.status,'payment_status',o.payment_status,
+    'is_emergency',o.is_emergency,'scheduled_at',o.scheduled_at,'updated_at',o.updated_at,
+    'service_name',s.name,'total_amount',o.total_amount
+  )
+  from market_private.requests r join public.orders o on o.id = r.order_id
+  join public.services s on s.id = o.service and s.category_id = o.category_id
+  where r.request_hash = sha256(token::text::bytea) and r.actor_id is null
+    and o.user_id is null and o.ref = upper(reference)
+$$;
+
+create function market_private.guard_provider()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  perform pg_advisory_xact_lock(603051,1);
+  if new.secondary_category_ids @> array[new.category_id]
+     or cardinality(new.secondary_category_ids) <>
+          (select count(distinct c.id) from public.categories c where c.id = any(new.secondary_category_ids))
+     or (new.phone is not null and market_private.normalize_phone(new.phone) is null)
+     or (new.whatsapp is not null and market_private.normalize_phone(new.whatsapp) is null) then
+    raise exception 'validation_failed';
+  end if;
+  if tg_op = 'UPDATE' and exists (
+    select 1 from public.orders o where o.provider_id = old.id and o.status not in ('completado','cancelado')
+      and not market_private.provider_eligible(new,o.category_id)
+  ) then raise exception 'provider_unavailable'; end if;
+  return new;
+end $$;
+create trigger providers_guard before insert or update on public.providers
+  for each row execute function market_private.guard_provider();
+
+create function market_private.update_order(order_key uuid, patch jsonb)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  actor uuid := (select auth.uid());
+  actor_role text := market_private.current_role();
+  previous public.orders%rowtype;
+  changed public.orders%rowtype;
+  assigned public.providers%rowtype;
+  item public.services%rowtype;
+  next_provider uuid;
+  next_status text;
+  next_payment text;
+  next_base numeric;
+  next_extra numeric;
+  next_rate numeric;
+  next_catalog_rate numeric;
+  next_end timestamptz;
+  edit_price boolean;
+  edit_provider boolean;
+  expected_time timestamptz;
+  status_sequence constant text[] := array['nuevo','confirmado','en_camino','en_proceso','completado'];
+begin
+  if actor is null or coalesce(actor_role,'') not in ('staff','admin') then
+    raise exception 'access_denied' using errcode = '42501';
+  end if;
+  if coalesce(jsonb_typeof(patch),'') <> 'object' or octet_length(patch::text) > 2048 then
+    raise exception 'validation_failed';
+  end if;
+  if exists (select 1 from jsonb_object_keys(patch) k where k not in
+      ('provider_id','status','payment_status','extra_amount','base_amount','updated_at'))
+     or (patch ? 'provider_id' and jsonb_typeof(patch->'provider_id') not in ('null','string'))
+     or (patch ? 'status' and jsonb_typeof(patch->'status') <> 'string')
+     or (patch ? 'payment_status' and jsonb_typeof(patch->'payment_status') <> 'string')
+     or (patch ? 'extra_amount' and jsonb_typeof(patch->'extra_amount') <> 'number')
+     or (patch ? 'base_amount' and jsonb_typeof(patch->'base_amount') <> 'number')
+     or (patch ? 'updated_at' and jsonb_typeof(patch->'updated_at') <> 'string') then
+    raise exception 'validation_failed';
+  end if;
+
+  perform pg_advisory_xact_lock(603051,1);
+  select * into previous from public.orders where id = order_key for update;
+  if not found then raise exception 'order_not_found'; end if;
+  begin
+    next_provider := case when patch ? 'provider_id' then (patch->>'provider_id')::uuid else previous.provider_id end;
+    expected_time := (patch->>'updated_at')::timestamptz;
+  exception when invalid_text_representation or invalid_datetime_format or datetime_field_overflow then
+    raise exception 'validation_failed';
+  end;
+  if patch ? 'updated_at' and expected_time is distinct from previous.updated_at then
+    raise exception 'order_changed';
+  end if;
+
+  next_status := coalesce(patch->>'status',previous.status);
+  next_payment := coalesce(patch->>'payment_status',previous.payment_status);
+  if next_status <> previous.status then
+    if previous.status in ('completado','cancelado') or (next_status <> 'cancelado' and
+       (array_position(status_sequence,next_status) is null
+         or array_position(status_sequence,next_status) < array_position(status_sequence,previous.status))) then
+      raise exception 'invalid_transition';
+    end if;
+  end if;
+  if next_payment <> previous.payment_status then
+    if next_payment in ('pagado_al_profesional','reembolsado') and actor_role <> 'admin' then
+      raise exception 'access_denied' using errcode = '42501';
+    end if;
+    if not (
+      (previous.payment_status = 'pendiente' and next_payment = 'autorizado' and next_status <> 'cancelado')
+      or (previous.payment_status = 'autorizado' and next_payment = 'pagado_al_profesional'
+          and next_status = 'completado' and next_provider is not null)
+      or (previous.payment_status in ('autorizado','pagado_al_profesional') and next_payment = 'reembolsado')
+    ) then
+      raise exception 'invalid_transition';
+    end if;
+  end if;
+
+  next_base := coalesce((patch->>'base_amount')::numeric,previous.base_amount);
+  next_extra := coalesce((patch->>'extra_amount')::numeric,previous.extra_amount);
+  if next_base not between 0 and 100000 or next_extra not between 0 and 100000 then
+    raise exception 'validation_failed';
+  end if;
+  next_base := round(next_base,2);
+  next_extra := round(next_extra,2);
+  edit_price := next_base is distinct from previous.base_amount
+    or next_extra is distinct from previous.extra_amount
+    or (previous.platform_fee_pct is null and (patch ? 'base_amount' or patch ? 'extra_amount'));
+  edit_provider := next_provider is distinct from previous.provider_id;
+  if (edit_price or edit_provider) and previous.payment_status <> 'pendiente' then
+    raise exception 'invalid_transition';
+  end if;
+  next_rate := previous.platform_fee_pct;
+  next_catalog_rate := previous.catalog_fee_pct;
+  next_end := previous.scheduled_end_at;
+  if edit_provider or (edit_price and next_rate is null) then
+    if next_provider is not null then
+      select * into assigned from public.providers where id = next_provider;
+      if not found or not market_private.provider_eligible(assigned,previous.category_id) then
+        raise exception 'provider_unavailable';
+      end if;
+    elsif edit_provider and previous.scheduled_at is not null then
+      raise exception 'provider_unavailable';
+    end if;
+    if next_catalog_rate is null then
+      select * into item from public.services where id = previous.service;
+      next_catalog_rate := coalesce(market_private.catalog_rate(item),
+        (select commission_pct from market_private.settings where singleton));
+    end if;
+    next_rate := coalesce(assigned.commission_pct,next_catalog_rate);
+    if next_provider is not null and previous.scheduled_at is not null and next_status <> 'cancelado' then
+      next_end := coalesce(next_end,previous.scheduled_at + interval '90 minutes');
+      if not market_private.provider_fits(next_provider,previous.category_id,previous.scheduled_at,next_end,previous.id) then
+        raise exception 'provider_unavailable';
+      end if;
+    end if;
+  end if;
+  if next_payment in ('autorizado','pagado_al_profesional') and (next_base is null or next_extra is null or next_rate is null) then
+    raise exception 'invalid_transition';
+  end if;
+
+  if not edit_price and not edit_provider and next_status = previous.status and next_payment = previous.payment_status then
+    return market_private.order_result(previous) || jsonb_build_object('id',previous.id,'provider_id',previous.provider_id);
+  end if;
+  update public.orders
+  set status = next_status, payment_status = next_payment, provider_id = next_provider,
+      base_amount = next_base, extra_amount = next_extra, platform_fee_pct = next_rate,
+      catalog_fee_pct = next_catalog_rate, scheduled_end_at = next_end, updated_at = clock_timestamp()
+  where id = order_key returning * into changed;
+  insert into market_private.order_events(order_id,actor_id,changes)
+  values(order_key,actor,jsonb_build_object(
+    'from',jsonb_build_object('status',previous.status,'payment_status',previous.payment_status,
+      'provider_id',previous.provider_id,'base_amount',previous.base_amount,'extra_amount',previous.extra_amount),
+    'to',jsonb_build_object('status',changed.status,'payment_status',changed.payment_status,
+      'provider_id',changed.provider_id,'base_amount',changed.base_amount,'extra_amount',changed.extra_amount)
+  ));
+  return market_private.order_result(changed) || jsonb_build_object('id',changed.id,'provider_id',changed.provider_id);
+exception when exclusion_violation then raise exception 'provider_unavailable';
+end $$;
+
+create function market_private.cancel_order(order_key uuid)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  actor uuid := (select auth.uid());
+  changed public.orders%rowtype;
+begin
+  if actor is null then raise exception 'access_denied' using errcode = '42501'; end if;
+  perform pg_advisory_xact_lock(603051,1);
+  update public.orders set status = 'cancelado', updated_at = clock_timestamp()
+  where id = order_key and user_id = actor and status = 'nuevo' and payment_status = 'pendiente'
+  returning * into changed;
+  if not found then
+    select * into changed from public.orders where id = order_key and user_id = actor and status = 'cancelado';
+    if not found then raise exception 'order_not_found'; end if;
+    return market_private.order_result(changed);
+  end if;
+  insert into market_private.order_events(order_id,actor_id,changes)
+  values (order_key,actor,'{"from":{"status":"nuevo"},"to":{"status":"cancelado"}}');
+  return market_private.order_result(changed);
+end $$;
+
+-- Thin invoker RPCs expose typed contracts; role-sensitive functions live outside Data API schemas.
+create function public.market_quote(p_service_id text)
+returns jsonb language sql stable set search_path = '' as $$
+  select market_private.quote(p_service_id)
+$$;
+create function public.market_create_order(p_payload jsonb)
+returns jsonb language sql set search_path = '' as $$
+  select market_private.create_order(p_payload)
+$$;
+create function public.market_track_order(p_ref text, p_token uuid)
+returns jsonb language sql stable set search_path = '' as $$
+  select market_private.track_order(p_ref,p_token)
+$$;
+create function public.taken_slots(p_service_id text, p_date date)
+returns table (slot_at timestamptz, available boolean)
+language sql stable set search_path = '' as $$
+  select * from market_private.slots(p_service_id,p_date)
+$$;
+create function public.market_update_order(p_order_id uuid, p_patch jsonb)
+returns jsonb language sql set search_path = '' as $$
+  select market_private.update_order(p_order_id,p_patch)
+$$;
+create function public.market_cancel_order(p_order_id uuid)
+returns jsonb language sql set search_path = '' as $$
+  select market_private.cancel_order(p_order_id)
+$$;
+
+revoke all on all tables in schema market_private from public, anon, authenticated;
+revoke execute on all functions in schema market_private from public, anon, authenticated;
+grant execute on function market_private.quote(text), market_private.create_order(jsonb),
+  market_private.track_order(text,uuid), market_private.slots(text,date) to anon, authenticated;
+grant execute on function market_private.current_role(), market_private.valid_questions(jsonb),
+  market_private.update_order(uuid,jsonb), market_private.cancel_order(uuid) to authenticated;
+
+revoke execute on function public.market_quote(text), public.market_create_order(jsonb),
+  public.market_track_order(text,uuid), public.taken_slots(text,date),
+  public.market_update_order(uuid,jsonb), public.market_cancel_order(uuid) from public, anon, authenticated;
+grant execute on function public.market_quote(text), public.market_create_order(jsonb),
+  public.market_track_order(text,uuid), public.taken_slots(text,date) to anon, authenticated;
+grant execute on function public.market_update_order(uuid,jsonb), public.market_cancel_order(uuid) to authenticated;
+
+alter table public.profiles enable row level security;
+alter table public.categories enable row level security;
+alter table public.services enable row level security;
+alter table public.providers enable row level security;
+alter table public.orders enable row level security;
+alter table market_private.settings enable row level security;
+alter table market_private.requests enable row level security;
+alter table market_private.order_events enable row level security;
+
+revoke all on public.profiles, public.categories, public.services, public.providers, public.orders from public, anon, authenticated;
+grant select on public.categories,public.services to anon,authenticated;
+grant select on public.profiles,public.providers,public.orders to authenticated;
+grant update(full_name,phone) on public.profiles to authenticated;
+grant insert(id,name,description,active,commission_pct,questions),
+  update(name,description,active,commission_pct,questions) on public.categories to authenticated;
+grant insert(id,category_id,name,description,active,mode,unit,base_price,extra_fee,duration_minutes,commission_pct),
+  update(category_id,name,description,active,mode,unit,base_price,extra_fee,duration_minutes,commission_pct)
+  on public.services to authenticated;
+grant insert(profile_id,name,category_id,secondary_category_ids,city,zone,base_rate,rating,status,phone,whatsapp,commission_pct),
+  update(profile_id,name,category_id,secondary_category_ids,city,zone,base_rate,rating,status,phone,whatsapp,commission_pct)
+  on public.providers to authenticated;
+
+create policy profiles_select on public.profiles for select to authenticated using (
+  id = (select auth.uid()) or (select market_private.current_role()) in ('staff','admin')
+);
+create policy profiles_edit_own_contact on public.profiles for update to authenticated
+  using (id = (select auth.uid())) with check (id = (select auth.uid()));
+
+create policy categories_public_select on public.categories for select to anon,authenticated using (active);
+create policy categories_operations_select on public.categories for select to authenticated
+  using ((select market_private.current_role()) in ('staff','admin'));
+create policy categories_admin_insert on public.categories for insert to authenticated
+  with check ((select market_private.current_role()) = 'admin');
+create policy categories_admin_update on public.categories for update to authenticated
+  using ((select market_private.current_role()) = 'admin') with check ((select market_private.current_role()) = 'admin');
+
+create policy services_public_select on public.services for select to anon,authenticated
+  using (active and exists (select 1 from public.categories c where c.id = category_id and c.active));
+create policy services_operations_select on public.services for select to authenticated
+  using ((select market_private.current_role()) in ('staff','admin'));
+create policy services_admin_insert on public.services for insert to authenticated
+  with check ((select market_private.current_role()) = 'admin');
+create policy services_admin_update on public.services for update to authenticated
+  using ((select market_private.current_role()) = 'admin') with check ((select market_private.current_role()) = 'admin');
+
+create policy providers_select on public.providers for select to authenticated using (
+  (select market_private.current_role()) in ('staff','admin')
+  or ((select market_private.current_role()) = 'provider' and profile_id = (select auth.uid()))
+);
+create policy providers_admin_insert on public.providers for insert to authenticated
+  with check ((select market_private.current_role()) = 'admin');
+create policy providers_admin_update on public.providers for update to authenticated
+  using ((select market_private.current_role()) = 'admin') with check ((select market_private.current_role()) = 'admin');
+
+create policy orders_select on public.orders for select to authenticated using (
+  user_id = (select auth.uid()) or (select market_private.current_role()) in ('staff','admin')
+  or ((select market_private.current_role()) = 'provider' and exists (
+    select 1 from public.providers p where p.id = provider_id and p.profile_id = (select auth.uid())
+  ))
+);
+
+do $$
+begin
+  if exists (select 1 from pg_publication where pubname = 'supabase_realtime')
+     and not exists (select 1 from pg_publication_tables
+       where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'orders') then
+    alter publication supabase_realtime add table public.orders;
+  end if;
+end $$;
+
+notify pgrst, 'reload schema';
+commit;

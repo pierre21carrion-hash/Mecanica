@@ -1,56 +1,891 @@
-let ME,ORD=[],SV=[],F={b:'',s:'act'},TAB='ord';
-const app=()=>$('#app');
-const act=o=>!['completado','cancelado'].includes(o.status);
-async function init(){
-  if(authLink(app(),init))return;
-  ME=await profile();
-  if(!ME){$('#nav').innerHTML='';authView(app(),init);return;}
-  if(ME.role==='client'){app().innerHTML='<div class="card"><h2>Sin acceso</h2><p>Esta cuenta no pertenece al equipo.</p><a class="btn sec" href="index.html">Ir a la página de clientes</a></div>';return;}
-  $('#nav').innerHTML='<a href="index.html">Vista cliente</a><a onclick="logout()">Salir</a>';
-  await load();
-  sb.channel('o').on('postgres_changes',{event:'*',schema:'public',table:'orders'},load).subscribe();
-}
-async function load(){
-  const [o,s]=await Promise.all([sb.from('orders').select('*,profiles(full_name,phone),services(name)'),sb.from('services').select('*').order('branch').order('name')]);
-  ORD=o.data||[];SV=s.data||[];draw();
-}
-const tab=t=>{TAB=t;draw()};
-function draw(){
-  const nuevos=ORD.filter(o=>o.status==='nuevo').length,em=ORD.filter(o=>o.branch==='emer'&&act(o)).length,hoy=ORD.filter(o=>act(o)&&o.scheduled_at&&day(o.scheduled_at)===today()).length;
-  // DISEÑO: estadísticas en tarjetas (resalta emergencias activas) y pestañas tipo segmented control
-  app().innerHTML=`<div class="stats"><div><b>${nuevos}</b>Por atender</div><div class="${em?'hot':''}"><b>${em}</b>Emergencias activas</div><div><b>${hoy}</b>Servicios hoy</div></div>
-  <div class="tabs" role="tablist"><button role="tab" aria-selected="${TAB==='ord'}" class="${TAB==='ord'?'on':''}" onclick="tab('ord')">Solicitudes</button><button role="tab" aria-selected="${TAB==='pr'}" class="${TAB==='pr'?'on':''}" onclick="tab('pr')">Servicios y precios</button></div>`+(TAB==='ord'?ordHTML():priceHTML());
-}
-function ordHTML(){
-  const L=ORD.filter(o=>(!F.b||o.branch===F.b)&&(F.s==='act'?act(o):F.s==='all'||o.status===F.s));
-  const urg=o=>o.branch==='emer'&&o.status==='nuevo';
-  L.sort((a,b)=>urg(b)-urg(a)||new Date(a.scheduled_at||a.created_at)-new Date(b.scheduled_at||b.created_at));
-  // DISEÑO: filtros con etiqueta y tarjetas con jerarquía (la emergencia nueva destaca con .urg)
-  const sel=(k,lbl,opts)=>`<label class="field"><span>${lbl}</span><select onchange="F.${k}=this.value;draw()">`+opts.map(([v,l])=>`<option value="${v}" ${F[k]===v?'selected':''}>${l}</option>`).join('')+'</select></label>';
-  return `<div class="row">${sel('b','Servicio',[['','Todos los servicios'],['emer','Emergencia'],['det','Detailing'],['mec','Mecánica']])}${sel('s','Estado',[['act','En curso'],['all','Todas'],...Object.entries(ST)])}</div><div class="spacer"></div>`+
-  (L.map(o=>{
-    const c=o.profiles||{},map=o.lat?`https://www.google.com/maps?q=${o.lat},${o.lng}`:`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(o.address)}`,
-    det=Object.entries(o.details||{}).map(([k,v])=>`<div><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join('');
-    return `<div class="card ${urg(o)?'urg':''}">
-    <div class="sum-row"><b>${IC[o.branch]} ${esc(o.services?.name||'Emergencia')}</b><span class="badge ${o.status}">${ST[o.status]}</span></div>
-    <p class="meta">${ico('cal')}<span>${o.scheduled_at?'Cita: '+fdate(o.scheduled_at):'Pedido: '+fdate(o.created_at)} · ${o.ref}</span></p>
-    <p class="meta">${ico('user')}<span><b>${esc(c.full_name)}</b> · ${esc(c.phone)}</span></p><p class="meta">${ico('pin')}<span>${esc(o.address)}</span></p>
-    ${det?`<div class="det">${det}</div>`:''}
-    <div class="row"><label class="field"><span>Estado</span><select onchange="upd('${o.id}',{status:this.value})">${Object.entries(ST).map(([k,v])=>`<option value="${k}" ${k===o.status?'selected':''}>${v}</option>`).join('')}</select></label>
-    <label class="field"><span>Precio final ($)</span><input type="number" step="0.5" placeholder="0.00" value="${o.price??''}" onchange="upd('${o.id}',{price:this.value===''?null:+this.value})"></label></div>
-    <div class="row btns"><a class="btn sec" target="_blank" rel="noopener" href="${map}">${ico('pin')} Abrir mapa</a><a class="btn sec" target="_blank" rel="noopener" href="https://wa.me/${wa(c.phone)}">${ico('chat')} WhatsApp</a></div></div>`}).join('')||'<p class="note">No hay pedidos con este filtro.</p>');
-}
-async function upd(id,p){const {error}=await sb.from('orders').update(p).eq('id',id);if(error)alert(error.message);load()}
-function priceHTML(){
-  // DISEÑO: catálogo con interruptor "Activo" y formulario con etiquetas
-  return '<div class="card"><h2>Catálogo de servicios</h2>'+SV.map(s=>`<div class="row sv"><span class="sv-name">${IC[s.branch]} ${esc(s.name)}</span><input type="number" step="0.5" value="${s.price}" aria-label="Precio de ${esc(s.name)}" onchange="svu('${s.id}',{price:+this.value})"><label class="sw"><input type="checkbox" ${s.active?'checked':''} onchange="svu('${s.id}',{active:this.checked})"> Activo</label></div>`).join('')+
-  `</div><div class="card"><h2>Añadir un servicio</h2><label class="field"><span>Categoría</span><select id="nb"><option value="det">Detailing</option><option value="mec">Mecánica</option></select></label><label class="field"><span>Nombre</span><input id="nn" placeholder="Ej. Lavado de motor"></label><label class="field"><span>Precio ($)</span><input id="np" type="number" placeholder="0.00"></label><button class="btn" onclick="addSv()">Agregar servicio</button></div>`;
-}
-async function svu(id,p){const {error}=await sb.from('services').update(p).eq('id',id);if(error)alert(error.message)}
-async function addSv(){
-  const n=$('#nn').value.trim(),b=$('#nb').value;if(!n)return alert('Escribe el nombre');
-  const id=b+'_'+n.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]+/g,'_').slice(0,24);
-  const {error}=await sb.from('services').insert({id,branch:b,name:n,price:+$('#np').value||0});
-  if(error)return alert(error.message);load();
-}
-init();
+(() => {
+  'use strict';
+
+  const app = $('#app');
+  const nav = $('#nav');
+  const pages = {
+    orders: 'Solicitudes',
+    categories: 'Oficios',
+    services: 'Servicios',
+    providers: 'Profesionales',
+  };
+  const modes = { emergencia: 'Emergencia', agendado: 'Agendado' };
+  const providerStates = { activo: 'Activo', inactivo: 'Inactivo', verificado: 'Verificado' };
+  const openStatuses = ['nuevo', 'confirmado', 'en_camino', 'en_proceso'];
+  const firstPage = 24;
+  const readPage = 100;
+  const filters = { category: '', mode: '', status: 'open', query: '' };
+  const state = {
+    account: null,
+    page: 'orders',
+    orders: [],
+    categories: [],
+    services: [],
+    providers: [],
+    selected: null,
+    limit: firstPage,
+    live: 'Conectando…',
+    connected: false,
+    loading: null,
+    queued: false,
+    saved: '',
+    edit: null,
+  };
+
+  const isAdmin = () => state.account?.role === 'admin';
+  const listOptions = entries => Object.entries(entries);
+  const orderMode = order => order.is_emergency ? 'emergencia' : 'agendado';
+  const categoryName = id => state.categories.find(category => category.id === id)?.name || id || 'Oficio sin especificar';
+  const serviceName = order => state.services.find(service => service.id === order.service)?.name || 'Solicitud anterior';
+  const active = order => openStatuses.includes(order.status);
+  const urgent = order => order.status === 'nuevo' && order.is_emergency;
+  const categoryOptions = () => state.categories.map(category => [category.id, category.name]);
+  const normalize = value => String(value ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const slug = (value, limit = 64) => normalize(value).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, limit).replace(/-$/, '');
+  const quitoDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Guayaquil' });
+  let fieldCount = 0;
+  const statusLabel = status => ST[status] ?? status ?? 'Sin estado';
+  const paymentLabel = status => PAYMENT[status] ?? status ?? 'Sin estado';
+  const contact = order => ({
+    name: order.contact_name || order.guest_name || order.customer?.full_name || 'Cliente sin nombre',
+    phone: order.contact_phone || order.guest_phone || order.customer?.phone || '',
+  });
+
+  function field(label, control, className = '') {
+    const id = `ops-label-${++fieldCount}`;
+    const accessibleControl = control.replace(/^<(input|select|textarea)\b/, `<$1 aria-labelledby="${id}"`);
+    return `<label class="field ${className}"><span id="${id}">${esc(label)}</span>${accessibleControl}</label>`;
+  }
+
+  function select(name, options, current, attrs = '') {
+    return `<select name="${name}" ${attrs}>${options.map(([value, text]) =>
+      `<option value="${esc(value)}"${value === current ? ' selected' : ''}>${esc(text)}</option>`).join('')}</select>`;
+  }
+
+  function input(name, value, attrs = '') {
+    return `<input name="${name}" value="${esc(value)}" ${attrs}>`;
+  }
+
+  function numeric(name, value, max, { required = false, min = 0, step = '0.01' } = {}) {
+    return input(name, value, `type="number" min="${min}" max="${max}" step="${step}" ${required ? 'required' : ''}`);
+  }
+
+  function tag(label, tone = '') {
+    return `<span class="ops-tag ${tone}">${esc(label)}</span>`;
+  }
+
+  function empty(message) {
+    return `<p class="ops-empty">${esc(message)}</p>`;
+  }
+
+  function message(id) {
+    return `<p class="ops-msg" id="${id}" role="status" hidden></p>`;
+  }
+
+  function showMessage(id, value, error = false) {
+    const element = $(`#${id}`);
+    if (!element) return;
+    element.hidden = !value;
+    element.classList.toggle('error', error);
+    element.textContent = value;
+  }
+
+  function accessPage(title, text, { retry = false, signOut = false } = {}) {
+    app.innerHTML = `<section class="panel ops-access">
+      <h1>${esc(title)}</h1><p class="note">${esc(text)}</p>
+      <div class="ops-actions">
+        <a class="btn secondary" href="index.html">Vista cliente</a>
+        ${retry ? '<button type="button" class="btn primary" id="ops-retry">Reintentar</button>' : ''}
+        ${signOut ? '<button type="button" class="btn ghost" id="ops-access-sign-out">Cerrar sesión</button>' : ''}
+      </div>${message('ops-access-message')}
+    </section>`;
+    $('#ops-retry')?.addEventListener('click', start);
+    $('#ops-access-sign-out')?.addEventListener('click', signOutSession);
+  }
+
+  async function signOutSession() {
+    try {
+      await logout();
+    } catch {
+      showMessage($('#ops-system') ? 'ops-system' : 'ops-access-message', 'No pudimos cerrar la sesión. Vuelve a intentarlo.', true);
+    }
+  }
+
+  async function allRows(makeQuery) {
+    const rows = [];
+    for (let offset = 0; ; offset += readPage) {
+      const { data, error } = await makeQuery().range(offset, offset + readPage - 1);
+      if (error) throw error;
+      rows.push(...data);
+      if (data.length < readPage) return rows;
+    }
+  }
+
+  function readOrders() {
+    return allRows(() => sb.from('orders')
+      .select('id,ref,category_id,service,provider_id,is_emergency,user_id,guest_name,guest_phone,contact_name,contact_phone,details,address,lat,lng,scheduled_at,status,payment_status,base_amount,extra_amount,subtotal_amount,platform_fee_pct,platform_fee_amount,provider_payout_amount,total_amount,created_at,updated_at,customer:profiles!orders_user_id_fkey(full_name,phone)')
+      .order('created_at', { ascending: false }).order('id'));
+  }
+
+  async function readCatalog() {
+    const [categories, services, providers] = await Promise.all([
+      allRows(() => sb.from('categories').select('id,name,description,active,commission_pct,questions').order('name').order('id')),
+      allRows(() => sb.from('services').select('id,category_id,name,description,active,mode,unit,base_price,extra_fee,duration_minutes,commission_pct').order('name').order('id')),
+      allRows(() => sb.from('providers').select('id,profile_id,name,category_id,secondary_category_ids,city,zone,base_rate,rating,status,phone,whatsapp,commission_pct').order('name').order('id')),
+    ]);
+    Object.assign(state, { categories, services, providers });
+  }
+
+  async function start() {
+    try {
+      await ready;
+      if (!sb) {
+        accessPage('Panel sin configurar', 'Configura la conexión con Supabase para continuar.');
+        return;
+      }
+      state.account = await profile();
+      if (!state.account) {
+        authView(app, start, { allowRegistration: false, title: 'Acceso a operaciones' });
+        return;
+      }
+      if (!['staff', 'admin'].includes(state.account.role)) {
+        accessPage('Acceso restringido', 'Inicia sesión con una cuenta del equipo de operaciones.', { signOut: true });
+        return;
+      }
+      await bootDashboard();
+    } catch {
+      accessPage('No se pudo abrir el panel', 'Revisa la conexión y vuelve a intentarlo.', { retry: true });
+    }
+  }
+
+  async function bootDashboard() {
+    const [orders] = await Promise.all([readOrders(), readCatalog()]);
+    state.orders = orders;
+    nav.innerHTML = '<a href="./" class="btn ghost">Vista cliente</a><button type="button" class="btn secondary" id="ops-sign-out">Cerrar sesión</button>';
+    $('#ops-sign-out').addEventListener('click', signOutSession);
+    app.innerHTML = `
+      <div class="operations-top">
+        <h1>Operaciones</h1>
+        <div class="ops-sync">
+          <span id="ops-live" role="status"></span>
+          <button class="ops-text-button" id="ops-refresh" type="button">${ico('pulse')} Actualizar pedidos</button>
+        </div>
+      </div>
+      ${message('ops-system')}
+      <dl class="operations-metrics" id="ops-metrics" aria-label="Resumen de solicitudes"></dl>
+      <nav class="operations-tabs" aria-label="Secciones de operaciones">
+        ${listOptions(pages).map(([id, label]) => `<button type="button" data-page="${id}">${esc(label)}</button>`).join('')}
+      </nav>
+      ${message('ops-section-message')}
+      <section id="ops-content" aria-label="${pages.orders}"></section>`;
+    $('.operations-tabs').addEventListener('click', event => {
+      const target = event.target.closest('[data-page]');
+      if (target && target.dataset.page !== state.page && confirmNavigation()) {
+        state.page = target.dataset.page;
+        state.selected = null;
+        state.saved = '';
+        renderPage();
+      }
+    });
+    $('#ops-refresh').addEventListener('click', () => refreshOrders(true));
+    renderMetrics();
+    renderLive();
+    renderPage();
+    watchOrders();
+  }
+
+  function watchOrders() {
+    let timer;
+    sb.channel('operations-orders')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'orders' }, () => {
+        clearTimeout(timer);
+        timer = setTimeout(() => refreshOrders(), 180);
+      })
+      .subscribe(status => {
+        state.connected = status === 'SUBSCRIBED';
+        state.live = state.connected ? 'En vivo' : 'Conexión en vivo interrumpida';
+        renderLive();
+        if (state.connected) refreshOrders();
+      });
+  }
+
+  function renderLive() {
+    const element = $('#ops-live');
+    if (element) element.innerHTML = `<span class="ops-live-dot${state.connected ? ' connected' : ''}" aria-hidden="true"></span>${esc(state.live)}`;
+  }
+
+  function refreshOrders(manual = false) {
+    if (state.loading) {
+      state.queued = true;
+      return state.loading;
+    }
+    state.loading = loadLatestOrders(manual).finally(() => {
+      state.loading = null;
+      if (state.queued) {
+        state.queued = false;
+        return refreshOrders();
+      }
+    });
+    return state.loading;
+  }
+
+  async function loadLatestOrders(manual) {
+    $('#ops-refresh').disabled = true;
+    try {
+      state.orders = await readOrders();
+      if (manual) showMessage('ops-system', 'Pedidos actualizados.');
+      else if ($('#ops-system')?.classList.contains('error')) showMessage('ops-system', '');
+      renderMetrics();
+      if (state.page === 'orders') refreshOrderView();
+    } catch {
+      showMessage('ops-system', 'No se pudo actualizar la lista. Usa Actualizar pedidos para reintentar.', true);
+    } finally {
+      $('#ops-refresh').disabled = false;
+    }
+  }
+
+  function renderMetrics() {
+    const thisDay = quitoDay.format(new Date());
+    const counters = [
+      ['Por atender', state.orders.filter(order => order.status === 'nuevo').length, ''],
+      ['Emergencias activas', state.orders.filter(order => order.is_emergency && active(order)).length, 'urgent'],
+      ['Citas de hoy', state.orders.filter(order => active(order) && order.scheduled_at &&
+        quitoDay.format(new Date(order.scheduled_at)) === thisDay).length, ''],
+    ];
+    $('#ops-metrics').innerHTML = counters.map(([label, count, tone]) =>
+      `<div class="${tone}"><dt>${label}</dt><dd>${count}</dd></div>`).join('');
+  }
+
+  function renderPage() {
+    state.edit = null;
+    showMessage('ops-section-message', state.saved);
+    for (const button of document.querySelectorAll('.operations-tabs button')) {
+      button.setAttribute('aria-pressed', String(button.dataset.page === state.page));
+    }
+    const content = $('#ops-content');
+    content.setAttribute('aria-label', pages[state.page]);
+    if (state.page === 'orders') renderOrders(content);
+    else renderEntities(content);
+  }
+
+  function renderOrders(content) {
+    content.innerHTML = `
+      <div class="ops-filters" id="ops-filters">
+        ${field('Buscar pedidos', input('query', filters.query, 'type="search" maxlength="120" placeholder="Referencia, cliente o dirección"'), 'ops-filter-search')}
+        ${field('Oficio', select('category', [['', 'Todos'], ...categoryOptions()], filters.category))}
+        ${field('Modalidad', select('mode', [['', 'Todas'], ...listOptions(modes)], filters.mode))}
+        ${field('Estado', select('status', [['open', 'En curso'], ['', 'Todos'], ...listOptions(ST)], filters.status))}
+      </div>
+      <div class="ops-layout">
+        <section id="ops-queue" aria-label="Resultados de búsqueda"></section>
+        <section class="ops-detail" id="ops-detail" aria-label="Detalle del pedido"></section>
+      </div>`;
+    $('#ops-filters').addEventListener('input', event => {
+      if (!(event.target.name in filters)) return;
+      filters[event.target.name] = event.target.value;
+      state.limit = firstPage;
+      renderQueue();
+    });
+    $('#ops-queue').addEventListener('click', event => {
+      const more = event.target.closest('[data-more]');
+      if (more) {
+        const lastVisible = state.limit;
+        state.limit += firstPage;
+        renderQueue();
+        $('.ops-queue')?.querySelectorAll('button')[lastVisible]?.focus();
+        return;
+      }
+      const button = event.target.closest('[data-order]');
+      if (!button || button.dataset.order === state.selected || !confirmNavigation()) return;
+      state.selected = button.dataset.order;
+      state.saved = '';
+      renderQueue();
+      drawOrder();
+      focusDetail();
+    });
+    refreshOrderView();
+  }
+
+  function filteredOrders() {
+    const query = normalize(filters.query.trim());
+    return state.orders.filter(order =>
+      (!filters.category || order.category_id === filters.category) &&
+      (!filters.mode || orderMode(order) === filters.mode) &&
+      (!filters.status || (filters.status === 'open' ? active(order) : order.status === filters.status)) &&
+      (!query || [order.ref, contact(order).name, order.address].some(value => normalize(value).includes(query))))
+      .sort((a, b) => Number(urgent(b)) - Number(urgent(a)) || Date.parse(b.created_at) - Date.parse(a.created_at));
+  }
+
+  function renderQueue() {
+    const orderId = document.activeElement?.dataset?.order;
+    const orders = filteredOrders();
+    const results = orders.slice(0, state.limit);
+    $('#ops-queue').innerHTML = `<p class="note ops-result-count" role="status">${orders.length} ${orders.length === 1 ? 'pedido' : 'pedidos'}</p>
+      ${results.length ? `<ol class="ops-queue">${results.map(order => `<li><button type="button" class="ops-queue-item${urgent(order) ? ' is-urgent' : ''}" data-order="${esc(order.id)}" aria-pressed="${state.selected === order.id}">
+        <b>${esc(serviceName(order))}</b>${tag(statusLabel(order.status), urgent(order) ? 'urgent' : '')}
+        <span class="ops-queue-meta">${esc(order.ref)} · ${esc(modes[orderMode(order)])} · ${esc(contact(order).name)}</span>
+      </button></li>`).join('')}</ol>` : empty('No hay pedidos que coincidan con estos filtros.')}
+      ${orders.length > results.length ? '<button type="button" class="ops-text-button" data-more>Ver más pedidos</button>' : ''}`;
+    if (orderId) [...$('#ops-queue').querySelectorAll('[data-order]')].find(button => button.dataset.order === orderId)?.focus({ preventScroll: true });
+  }
+
+  function refreshOrderView() {
+    if (!state.selected) state.selected = filteredOrders()[0]?.id ?? null;
+    renderQueue();
+    const selected = state.orders.find(order => order.id === state.selected);
+    if (state.edit?.dirty || state.edit?.busy) {
+      if (selected?.updated_at !== state.edit.original?.updated_at) {
+        showMessage('ops-order-conflict', 'Este pedido cambió. Carga la última versión antes de editarlo.', true);
+      }
+      return;
+    }
+    if (state.edit?.original?.updated_at === selected?.updated_at && $('#ops-detail').firstElementChild) return;
+    drawOrder();
+  }
+
+  function focusDetail() {
+    $('#ops-detail h2')?.focus({ preventScroll: true });
+    if (window.matchMedia('(max-width: 829px)').matches) $('#ops-detail').scrollIntoView({ block: 'start' });
+  }
+
+  function confirmNavigation() {
+    return !state.edit?.busy && (!state.edit?.dirty || window.confirm('¿Descartar los cambios sin guardar?'));
+  }
+
+  function definition(label, value) {
+    return `<div><dt>${esc(label)}</dt><dd>${esc(value)}</dd></div>`;
+  }
+
+  function detailsList(order) {
+    const category = state.categories.find(entry => entry.id === order.category_id);
+    const labels = new Map((category?.questions || []).map(question => [question.key, question.label]));
+    labels.set('notes', 'Notas');
+    labels.set('estimated_hours', 'Horas estimadas');
+    const data = order.details?.answers || order.details || {};
+    const rows = Object.entries(data).filter(([, value]) => ['number', 'string', 'boolean'].includes(typeof value));
+    return rows.map(([key, value]) => definition(labels.get(key) || key, value)).join('');
+  }
+
+  function drawOrder() {
+    const region = $('#ops-detail');
+    const order = state.orders.find(entry => entry.id === state.selected);
+    if (!order) {
+      region.innerHTML = empty('Selecciona un pedido para ver su contacto, asignación y cobro.');
+      state.edit = null;
+      return;
+    }
+    const { name, phone } = contact(order);
+    const link = whatsappLink(phone, `Hola, ${name}. Te contactamos de A Punto por tu pedido ${order.ref}.`);
+    const provider = state.providers.find(entry => entry.id === order.provider_id);
+    const providerLink = whatsappLink(provider?.whatsapp || provider?.phone, `Hola, ${provider?.name || ''}. Te contactamos de A Punto por la solicitud ${order.ref}.`);
+    const questionRows = detailsList(order);
+    region.innerHTML = `<article class="panel">
+      <div class="ops-detail-heading">
+        <div class="ops-detail-title"><h2 tabindex="-1">${esc(serviceName(order))}</h2>
+          <p class="note">${esc(order.ref)} · ${esc(categoryName(order.category_id))} · ${esc(modes[orderMode(order)])}</p></div>
+        ${tag(statusLabel(order.status), urgent(order) ? 'urgent' : '')}
+      </div>
+      <div class="ops-detail-body">
+        <dl class="ops-detail-list">
+          ${definition('Cliente', name)}${definition('Teléfono', phone || 'Sin teléfono')}
+          ${definition('Dirección', order.address)}
+          ${definition(order.scheduled_at ? 'Cita en Quito' : 'Solicitud recibida', fdate(order.scheduled_at || order.created_at))}
+          ${questionRows}
+        </dl>
+        <div class="ops-actions">
+          <a class="btn secondary" href="${esc(mapsLink(order))}" target="_blank" rel="noopener noreferrer">${ico('pin')} Google Maps</a>
+          ${link ? `<a class="btn secondary" href="${esc(link)}" target="_blank" rel="noopener noreferrer">${ico('chat')} WhatsApp cliente</a>` : ''}
+          ${providerLink ? `<a class="btn secondary" href="${esc(providerLink)}" target="_blank" rel="noopener noreferrer">${ico('chat')} WhatsApp profesional</a>` : ''}
+        </div>
+      </div>
+    </article>
+    <article class="panel"><h3>Cobro y liquidación</h3>${moneyBreakdown(order, { operations: true })}
+      <p class="note">Pago ${esc(paymentLabel(order.payment_status).toLowerCase())}</p></article>
+    <article class="panel"><h3>Gestionar pedido</h3>${orderForm(order)}</article>`;
+    bindOrderForm(order);
+  }
+
+  function statusOptions(order) {
+    const forward = openStatuses.slice(openStatuses.indexOf(order.status));
+    return (active(order) ? [...forward, 'completado', 'cancelado'] : [order.status]).map(value => [value, statusLabel(value)]);
+  }
+
+  function paymentOptions(order, status = order.status, providerId = order.provider_id) {
+    const next = { pendiente: ['autorizado'], autorizado: ['pagado_al_profesional', 'reembolsado'], pagado_al_profesional: ['reembolsado'], reembolsado: [] };
+    const allowed = (next[order.payment_status] || []).filter(payment => {
+      if (payment === 'autorizado') return status !== 'cancelado';
+      if (payment === 'pagado_al_profesional') return isAdmin() && status === 'completado' && providerId;
+      return isAdmin();
+    });
+    return [order.payment_status, ...allowed].map(value => [value, paymentLabel(value)]);
+  }
+
+  function orderForm(order) {
+    const canAdjust = order.payment_status === 'pendiente' && order.status !== 'cancelado';
+    const providers = state.providers.filter(provider => provider.id === order.provider_id ||
+      (provider.status !== 'inactivo' && [provider.category_id, ...(provider.secondary_category_ids || [])].includes(order.category_id)));
+    const options = providers.map(provider => [provider.id, `${provider.name}${provider.zone ? ` · ${provider.zone}` : ''}${provider.status === 'inactivo' ? ' (inactivo)' : ''}`]);
+    if (!order.scheduled_at || !order.provider_id) options.unshift(['', 'Sin asignar']);
+    const statuses = statusOptions(order);
+    const payments = paymentOptions(order);
+    return `<form id="ops-order-form" class="ops-form">
+      <div class="ops-fields">
+        ${field('Profesional', select('provider_id', options, order.provider_id || '', canAdjust ? '' : 'disabled'))}
+        ${field('Estado del pedido', select('status', statuses, order.status, statuses.length === 1 ? 'disabled' : ''))}
+        ${field('Estado del pago', select('payment_status', payments, order.payment_status, payments.length === 1 ? 'disabled' : ''))}
+        ${field('Precio base (USD)', canAdjust ? numeric('base_amount', order.base_amount, 100000, { required: order.base_amount != null }) : input('base_amount', order.base_amount, 'disabled'))}
+        ${field('Recargos (USD)', canAdjust ? numeric('extra_amount', order.extra_amount, 100000, { required: order.extra_amount != null }) : input('extra_amount', order.extra_amount, 'disabled'))}
+      </div>
+      ${canAdjust ? `<p class="note">Total con ajustes <strong id="ops-estimate">${esc(usd(order.total_amount))}</strong>. El sistema recalcula la comisión y el pago al profesional al guardar.</p>` : ''}
+      <div class="ops-actions">
+        <button class="btn primary" type="submit" ${canAdjust || statuses.length > 1 || payments.length > 1 ? '' : 'disabled'}>Guardar cambios</button>
+        <button class="btn ghost" type="button" id="ops-order-reset">Cargar última versión</button>
+      </div>
+      ${message('ops-order-conflict')}${message('ops-order-message')}
+    </form>`;
+  }
+
+  function bindOrderForm(order) {
+    const form = $('#ops-order-form');
+    const edit = { original: order, busy: false, dirty: false };
+    state.edit = edit;
+    form.addEventListener('change', event => {
+      if (!['status', 'provider_id'].includes(event.target.name)) return;
+      const control = form.elements.payment_status;
+      const choices = paymentOptions(order, form.elements.status.value, form.elements.provider_id.value);
+      const current = control.value;
+      control.replaceChildren(...choices.map(([value, label]) => new Option(label, value)));
+      control.disabled = choices.length === 1;
+      control.value = choices.some(([value]) => value === current) ? current : order.payment_status;
+    });
+    form.addEventListener('input', () => {
+      edit.dirty = true;
+      const estimate = $('#ops-estimate');
+      if (estimate) {
+        const base = form.elements.base_amount.valueAsNumber;
+        const extra = form.elements.extra_amount.valueAsNumber;
+        estimate.textContent = Number.isFinite(base) && Number.isFinite(extra) ? usd(base + extra) : '—';
+      }
+    });
+    $('#ops-order-reset').addEventListener('click', async () => {
+      if (!confirmNavigation()) return;
+      state.edit = null;
+      await refreshOrders();
+    });
+    form.addEventListener('submit', event => {
+      event.preventDefault();
+      saveOrder(form, order, edit);
+    });
+  }
+
+  async function saveOrder(form, order, edit) {
+    if (edit.busy) return;
+    const payload = new FormData(form);
+    const patch = {};
+    for (const [key, raw] of payload) {
+      const isAmount = key.endsWith('_amount');
+      if (isAmount && raw === '') continue;
+      const value = isAmount ? Number(raw) : (raw || null);
+      const current = isAmount ? nullableNumber(order[key]) : order[key];
+      if (value !== current || (isAmount && order.platform_fee_pct == null)) patch[key] = value;
+    }
+    if (!Object.keys(patch).length) {
+      edit.dirty = false;
+      showMessage('ops-order-message', 'No hay cambios para guardar.');
+      return;
+    }
+    if (order.updated_at) patch.updated_at = order.updated_at;
+    const submit = form.querySelector('[type="submit"]');
+    submit.disabled = true;
+    edit.busy = true;
+    try {
+      const result = await rpc('market_update_order', { p_order_id: order.id, p_patch: patch });
+      edit.dirty = false;
+      if (result?.id === order.id) {
+        state.orders = state.orders.map(entry => entry.id === order.id ? { ...entry, ...result } : entry);
+      }
+      await refreshOrders();
+      drawOrder();
+      showMessage('ops-order-message', 'Cambios guardados.');
+    } catch (error) {
+      showMessage('ops-order-message', error.code ? error.message : 'No se pudo guardar el pedido.', true);
+    } finally {
+      submit.disabled = false;
+      edit.busy = false;
+    }
+  }
+
+  const entities = {
+    categories: { singular: 'oficio', title: 'Oficios', newLabel: 'Nuevo oficio', form: categoryFields, parse: categoryValues },
+    services: { singular: 'servicio', title: 'Servicios', newLabel: 'Nuevo servicio', form: serviceFields, parse: serviceValues },
+    providers: { singular: 'profesional', title: 'Profesionales', newLabel: 'Nuevo profesional', form: providerFields, parse: providerValues },
+  };
+
+  function renderEntities(content) {
+    const entity = entities[state.page];
+    const records = state[state.page];
+    const selected = records.find(entry => entry.id === state.selected);
+    content.innerHTML = `
+      ${isAdmin() ? `<div class="ops-actions ops-actions-top"><button class="btn primary" type="button" id="ops-new">${esc(entity.newLabel)}</button></div>` : ''}
+      <div class="ops-layout">
+        <section aria-label="${esc(entity.title)}">
+          ${records.length ? `<ul class="ops-queue">${records.map(record => entityRow(record)).join('')}</ul>` : empty(`Todavía no hay registros en ${entity.title.toLowerCase()}.`)}
+        </section>
+        <section class="ops-detail" id="ops-detail" aria-label="Detalle de ${entity.singular}">
+          ${entityDetail(entity, selected)}
+        </section>
+      </div>`;
+    $('#ops-new')?.addEventListener('click', () => selectEntity('new'));
+    for (const button of content.querySelectorAll('[data-entity]')) {
+      button.addEventListener('click', () => selectEntity(button.dataset.entity));
+    }
+    if (isAdmin() && (selected || state.selected === 'new')) bindEntityForm(entity, selected);
+  }
+
+  function entityRow(entity) {
+    const activeStatus = entity.status ?? (entity.active ? 'activo' : 'inactivo');
+    let meta = entity.description;
+    if (state.page === 'services') meta = `${categoryName(entity.category_id)} · ${modes[entity.mode]} · ${usd(entity.base_price)}`;
+    if (state.page === 'providers') meta = `${categoryName(entity.category_id)} · ${entity.city}${entity.zone ? ` · ${entity.zone}` : ''}`;
+    return `<li><button class="ops-queue-item" type="button" data-entity="${esc(entity.id)}" aria-pressed="${state.selected === entity.id}">
+      <b>${esc(entity.name)}</b>${tag(providerStates[activeStatus], activeStatus === 'inactivo' ? '' : 'active')}
+      ${meta ? `<span class="ops-queue-meta">${esc(meta)}</span>` : ''}
+    </button></li>`;
+  }
+
+  function selectEntity(id) {
+    if ((state.selected === id && id !== 'new') || !confirmNavigation()) return;
+    state.selected = id;
+    state.saved = '';
+    renderPage();
+    focusDetail();
+  }
+
+  function entityDetail(entity, record) {
+    if (!record && state.selected !== 'new') {
+      return empty(`Selecciona un ${entity.singular} para consultar sus datos.`);
+    }
+    if (!isAdmin()) return entityReadOnly(record);
+    const title = record ? `Editar ${entity.singular}` : entity.newLabel;
+    return `<article class="panel">
+      <h2 tabindex="-1">${esc(title)}</h2>
+      <form id="ops-entity-form" class="ops-form">
+        ${entity.form(record || {})}
+        <div class="ops-actions"><button type="submit" class="btn primary">Guardar ${esc(entity.singular)}</button></div>
+        ${message('ops-entity-message')}
+      </form>
+    </article>`;
+  }
+
+  function entityReadOnly(record) {
+    const price = record.base_price ?? record.base_rate;
+    const profession = record.category_id ? definition('Oficio', categoryName(record.category_id)) : '';
+    const status = record.status ?? (record.active ? 'activo' : 'inactivo');
+    const phone = record.phone ? definition('Teléfono', record.phone) : '';
+    const rate = price === undefined ? '' : definition('Tarifa base', usd(price));
+    const commission = definition('Comisión', record.commission_pct == null ? 'Predeterminada' : `${record.commission_pct} %`);
+    return `<article class="panel"><h2 tabindex="-1">${esc(record.name)}</h2>
+      ${record.description ? `<p class="note">${esc(record.description)}</p>` : ''}
+      <div class="ops-detail-body"><dl class="ops-detail-list">
+        ${definition('Estado', providerStates[status])}${profession}${rate}${commission}${phone}
+      </dl><p class="note">La edición está disponible para administradores.</p></div>
+    </article>`;
+  }
+
+  function textarea(name, value, attrs = '') {
+    return `<textarea name="${name}" ${attrs}>${esc(value)}</textarea>`;
+  }
+
+  function activeInput(checked) {
+    return `<label class="ops-check"><input name="active" type="checkbox" ${checked ? 'checked' : ''}> Visible y activo</label>`;
+  }
+
+  function categoryFields(record) {
+    return `<div class="ops-fields">
+      ${field('Nombre', input('name', record.name, 'required maxlength="120"'))}
+      ${field('Comisión del oficio (%)', numeric('commission_pct', record.commission_pct, 100))}
+      ${field('Descripción', textarea('description', record.description, 'rows="2" maxlength="500"'), 'ops-field-wide')}
+    </div>
+    <p class="note">Si dejas la comisión vacía, se aplica la predeterminada de la plataforma.</p>
+    ${activeInput(record.active ?? true)}
+    <fieldset><legend>Preguntas del oficio</legend>
+      <div id="ops-questions" class="ops-entity-list">${(record.questions || []).map(questionRow).join('')}</div>
+      <button class="ops-text-button" type="button" id="ops-add-question">Agregar pregunta</button>
+    </fieldset>`;
+  }
+
+  function questionRow(question = {}) {
+    const type = question.type || 'text';
+    return `<div class="ops-question" data-question-key="${esc(question.key)}">
+      <div class="ops-fields">
+        ${field('Pregunta', input('q-label', question.label, 'required maxlength="120"'), 'ops-field-wide')}
+        ${field('Tipo de respuesta', select('q-type', [['text', 'Texto libre'], ['select', 'Opciones'], ['number', 'Número']], type))}
+        ${field('Modalidad', select('q-mode', [['', 'Ambas'], ...listOptions(modes)], question.mode || ''))}
+        <div class="ops-field-wide" data-question-options ${type === 'select' ? '' : 'hidden'}>
+          ${field('Opciones, una por línea', textarea('q-options', (question.options || []).join('\n'), 'rows="3" maxlength="1935"'))}
+        </div>
+        <div class="ops-question-range ops-field-wide" data-question-range ${type === 'number' ? '' : 'hidden'}>
+          ${field('Mínimo', input('q-min', question.min, `type="number" step="any" min="-1000000" max="1000000" ${type === 'number' ? '' : 'disabled'}`))}
+          ${field('Máximo', input('q-max', question.max, `type="number" step="any" min="-1000000" max="1000000" ${type === 'number' ? '' : 'disabled'}`))}
+        </div>
+      </div>
+      <div class="ops-actions">
+        <label class="ops-check"><input type="checkbox" name="q-required" ${question.required ? 'checked' : ''}> Respuesta obligatoria</label>
+        <button class="ops-text-button" type="button" data-remove-question>Quitar pregunta</button>
+      </div>
+    </div>`;
+  }
+
+  function nullableNumber(value) {
+    return value === '' || value == null ? null : Number(value);
+  }
+
+  function baseFields(data) {
+    return {
+      name: String(data.get('name')).trim(),
+      commission_pct: nullableNumber(data.get('commission_pct')),
+    };
+  }
+
+  function validateKey(value) {
+    if (!value) throw new Error('Incluye al menos una letra o un número en el nombre.');
+    return value;
+  }
+
+  function categoryKey(name) {
+    const candidate = validateKey(slug(name, 57));
+    return /^[a-z][a-z0-9-]+$/.test(candidate) ? candidate : `oficio-${candidate}`;
+  }
+
+  function questionKey(label) {
+    const candidate = validateKey(slug(label, 30)).replaceAll('-', '_');
+    return /^[a-z]/.test(candidate) && candidate !== 'notes' ? candidate : `q_${candidate}`;
+  }
+
+  function readQuestions(form) {
+    const keys = new Set();
+    return [...form.querySelectorAll('[data-question-key]')].map(row => {
+      const value = name => row.querySelector(`[name="q-${name}"]`).value.trim();
+      const label = value('label');
+      if (!label) throw new Error('Escribe el texto de cada pregunta.');
+      const key = row.dataset.questionKey || questionKey(label);
+      if (keys.has(key)) throw new Error('Cambia el texto de las preguntas que se repiten.');
+      keys.add(key);
+      const type = value('type');
+      const mode = value('mode');
+      const question = { key, label, type, required: row.querySelector('[name="q-required"]').checked };
+      if (mode) question.mode = mode;
+      if (type === 'select') {
+        question.options = [...new Set(value('options').split('\n').map(option => option.trim()).filter(Boolean))];
+        if (question.options.length < 1 || question.options.length > 16 || question.options.some(option => option.length > 120)) {
+          throw new Error(`Escribe de 1 a 16 opciones de hasta 120 caracteres para «${label}».`);
+        }
+      }
+      if (type === 'number') {
+        const min = nullableNumber(value('min'));
+        const max = nullableNumber(value('max'));
+        if (min !== null) question.min = min;
+        if (max !== null) question.max = max;
+        if (min !== null && max !== null && min > max) throw new Error(`Revisa el rango de «${label}».`);
+      }
+      return question;
+    });
+  }
+
+  function categoryValues(data, form, record) {
+    const fields = baseFields(data);
+    return {
+      ...(!record && { id: categoryKey(fields.name) }),
+      ...fields,
+      description: String(data.get('description')).trim(),
+      active: data.has('active'),
+      questions: readQuestions(form),
+    };
+  }
+
+  function serviceFields(record) {
+    return `<div class="ops-fields">
+      ${field('Nombre', input('name', record.name, 'required maxlength="120"'))}
+      ${field('Oficio', select('category_id', categoryOptions(), record.category_id, record.id ? 'disabled' : 'required'))}
+      ${field('Modalidad', select('mode', listOptions(modes), record.mode || 'agendado'))}
+      ${field('Unidad de cobro', select('unit', listOptions(UNITS), record.unit || 'fijo'))}
+      ${field('Precio base (USD)', numeric('base_price', record.base_price ?? 0, 100000, { required: true }))}
+      ${field('Recargo fijo (USD)', numeric('extra_fee', record.extra_fee ?? 0, 100000, { required: true }))}
+      ${field('Duración (minutos)', numeric('duration_minutes', record.duration_minutes ?? 60, 480, { required: true, min: 15, step: '1' }))}
+      ${field('Comisión del servicio (%)', numeric('commission_pct', record.commission_pct, 100))}
+      ${field('Descripción', textarea('description', record.description, 'rows="2" maxlength="500"'), 'ops-field-wide')}
+    </div>
+    <p class="note">Deja la comisión vacía para usar la del oficio o la predeterminada de la plataforma.</p>
+    ${activeInput(record.active ?? true)}`;
+  }
+
+  function serviceValues(data, _form, record) {
+    const fields = baseFields(data);
+    const categoryId = record?.category_id || data.get('category_id');
+    if (!categoryId) throw new Error('Crea primero el oficio de este servicio.');
+    return {
+      ...(!record && { id: `${categoryId.slice(0, 32)}-${validateKey(slug(fields.name, 31))}` }),
+      ...fields,
+      category_id: categoryId,
+      mode: data.get('mode'),
+      unit: data.get('unit'),
+      base_price: Number(data.get('base_price')),
+      extra_fee: Number(data.get('extra_fee')),
+      duration_minutes: Number(data.get('duration_minutes')),
+      description: String(data.get('description')).trim(),
+      active: data.has('active'),
+    };
+  }
+
+  function providerFields(record) {
+    return `<div class="ops-fields">
+      ${field('Nombre o razón social', input('name', record.name, 'required maxlength="120"'))}
+      ${field('Oficio principal', select('category_id', categoryOptions(), record.category_id, 'required'))}
+      ${field('Ciudad', input('city', record.city ?? 'Quito', 'required minlength="2" maxlength="100"'))}
+      ${field('Zona', input('zone', record.zone, 'required minlength="2" maxlength="120" placeholder="Ej. Centro Norte"'))}
+      ${field('Teléfono', input('phone', record.phone, 'type="tel" maxlength="24"'))}
+      ${field('WhatsApp', input('whatsapp', record.whatsapp, 'type="tel" maxlength="24"'))}
+      ${field('Tarifa base (USD)', numeric('base_rate', record.base_rate ?? 0, 100000, { required: true }))}
+      ${field('Calificación (sobre 5)', numeric('rating', record.rating, 5))}
+      ${field('Estado', select('status', listOptions(providerStates), record.status ?? 'activo'))}
+      ${field('Comisión del profesional (%)', numeric('commission_pct', record.commission_pct, 100))}
+      ${field('ID de cuenta (UUID, opcional)', input('profile_id', record.profile_id, 'maxlength="36" autocapitalize="none" spellcheck="false"'), 'ops-field-wide')}
+    </div>
+    <fieldset><legend>Oficios secundarios</legend><div class="ops-checks">${categoryOptions().map(([id, name]) =>
+      `<label><input type="checkbox" name="secondary" value="${esc(id)}" ${(record.secondary_category_ids || []).includes(id) ? 'checked' : ''}> ${esc(name)}</label>`).join('')}</div></fieldset>`;
+  }
+
+  function providerValues(data) {
+    const categoryId = data.get('category_id');
+    if (!categoryId) throw new Error('Crea primero el oficio principal del profesional.');
+    const phone = String(data.get('phone')).trim();
+    const whatsapp = String(data.get('whatsapp')).trim();
+    if ((phone && !wa(phone)) || (whatsapp && !wa(whatsapp))) throw new Error('Escribe un teléfono y WhatsApp válidos.');
+    const profileId = String(data.get('profile_id')).trim();
+    if (profileId && !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(profileId)) {
+      throw new Error('Escribe un identificador de cuenta con formato UUID.');
+    }
+    const secondaries = data.getAll('secondary').filter(id => id !== categoryId);
+    if (secondaries.length > 12) throw new Error('Selecciona hasta 12 oficios secundarios.');
+    return {
+      ...baseFields(data),
+      profile_id: profileId || null,
+      category_id: categoryId,
+      secondary_category_ids: secondaries,
+      city: String(data.get('city')).trim(),
+      zone: String(data.get('zone')).trim(),
+      phone: wa(phone) || null,
+      whatsapp: wa(whatsapp) || null,
+      base_rate: Number(data.get('base_rate')),
+      rating: nullableNumber(data.get('rating')),
+      status: data.get('status'),
+    };
+  }
+
+  function bindQuestions(form) {
+    const questions = $('#ops-questions');
+    if (!questions) return;
+    $('#ops-add-question').addEventListener('click', () => {
+      if (questions.children.length >= 12) {
+        showMessage('ops-entity-message', 'Puedes configurar hasta 12 preguntas por oficio.', true);
+        return;
+      }
+      questions.insertAdjacentHTML('beforeend', questionRow());
+      state.edit.dirty = true;
+      questions.lastElementChild.querySelector('input').focus();
+    });
+    form.addEventListener('click', event => {
+      const button = event.target.closest('[data-remove-question]');
+      if (!button) return;
+      button.closest('[data-question-key]').remove();
+      state.edit.dirty = true;
+      $('#ops-add-question').focus();
+    });
+    form.addEventListener('change', event => {
+      if (event.target.name !== 'q-type') return;
+      const row = event.target.closest('[data-question-key]');
+      row.querySelector('[data-question-options]').hidden = event.target.value !== 'select';
+      const range = row.querySelector('[data-question-range]');
+      range.hidden = event.target.value !== 'number';
+      for (const input of range.querySelectorAll('input')) input.disabled = range.hidden;
+    });
+  }
+
+  function bindEntityForm(entity, record) {
+    const form = $('#ops-entity-form');
+    const edit = { busy: false, dirty: false };
+    state.edit = edit;
+    form.addEventListener('input', () => { edit.dirty = true; });
+    bindQuestions(form);
+    if (state.page === 'providers') {
+      const syncSecondary = () => {
+        for (const input of form.querySelectorAll('[name="secondary"]')) {
+          input.disabled = input.value === form.elements.category_id.value;
+          if (input.disabled) input.checked = false;
+        }
+      };
+      syncSecondary();
+      form.elements.category_id.addEventListener('change', syncSecondary);
+    } else if (state.page === 'services') {
+      const syncUnit = () => {
+        const emergencyBase = [...form.elements.unit.options].find(option => option.value === 'emergencia_base');
+        emergencyBase.disabled = form.elements.mode.value !== 'emergencia';
+        if (emergencyBase.disabled && form.elements.unit.value === emergencyBase.value) form.elements.unit.value = 'fijo';
+      };
+      syncUnit();
+      form.elements.mode.addEventListener('change', syncUnit);
+    }
+    form.addEventListener('submit', event => {
+      event.preventDefault();
+      saveEntity(form, entity, record, edit);
+    });
+  }
+
+  function mutationError(error, label) {
+    if (error.code === '23505') return label === 'profesional'
+      ? 'Esa cuenta ya está asociada a otro profesional.' : `Ya existe un ${label} con ese identificador.`;
+    if (error.code === '23503') return label === 'profesional'
+      ? 'Revisa que la cuenta y los oficios vinculados existan.' : 'El oficio vinculado ya no está disponible.';
+    if (error.code === '23514' || error.code === '23502' || error.code === '22P02') return 'Revisa los valores del formulario.';
+    if (error.code === '42501') return 'Tu cuenta no tiene permisos para guardar estos cambios.';
+    return `No se pudo guardar el ${label}. Vuelve a intentarlo.`;
+  }
+
+  async function saveEntity(form, entity, original, edit) {
+    if (edit.busy) return;
+    let values;
+    try {
+      values = entity.parse(new FormData(form), form, original);
+      if (values.name.length < 2) throw new Error('Escribe un nombre de al menos dos caracteres.');
+    } catch (error) {
+      showMessage('ops-entity-message', error.message, true);
+      return;
+    }
+    const submit = form.querySelector('[type="submit"]');
+    submit.disabled = true;
+    edit.busy = true;
+    const key = state.page;
+    try {
+      const table = sb.from(key);
+      const mutation = original ? table.update(values).eq('id', original.id) : table.insert(values);
+      const { data, error } = await mutation.select().single();
+      if (error) {
+        showMessage('ops-entity-message', mutationError(error, entity.singular), true);
+        return;
+      }
+      state[key] = [...state[key].filter(entry => entry.id !== data.id), data]
+        .sort((a, b) => a.name.localeCompare(b.name, 'es-EC'));
+      state.selected = data.id;
+      state.saved = `Cambios guardados en ${data.name}.`;
+      renderPage();
+      focusDetail();
+    } catch {
+      showMessage('ops-entity-message', `No se pudo guardar el ${entity.singular}. Vuelve a intentarlo.`, true);
+    } finally {
+      submit.disabled = false;
+      edit.busy = false;
+    }
+  }
+
+  start();
+})();

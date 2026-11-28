@@ -1,13 +1,32 @@
-const sb=supabase.createClient(CONFIG.URL,CONFIG.KEY);
-const $=s=>document.querySelector(s);
-const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const usd=n=>'$'+Number(n).toFixed(2);
-const today=()=>new Date(Date.now()-5*36e5).toISOString().slice(0,10);
-const day=i=>new Date(new Date(i)-5*36e5).toISOString().slice(0,10);
-const fdate=i=>new Date(i).toLocaleString('es-EC',{timeZone:'America/Guayaquil',dateStyle:'medium',timeStyle:'short'});
-const wa=t=>{t=(t||'').replace(/\D/g,'');return t.startsWith('0')?'593'+t.slice(1):t};
-const ST={nuevo:'Recibido',confirmado:'Confirmado',en_camino:'En camino',en_proceso:'En proceso',completado:'Completado',cancelado:'Cancelado'};
-// DISEÑO: iconos SVG inline (reemplazan los emojis); ico('nombre') devuelve el <svg>
+const $ = selector => document.querySelector(selector);
+const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({
+  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+})[char]);
+const money = new Intl.NumberFormat('es-EC', { style: 'currency', currency: 'USD' });
+const usd = value => value == null || !Number.isFinite(Number(value)) ? '—' : money.format(Number(value));
+const today = () => new Date(Date.now() - 5 * 3600000).toISOString().slice(0, 10);
+const fdate = value => value ? new Date(value).toLocaleString('es-EC', {
+  timeZone: 'America/Guayaquil', dateStyle: 'medium', timeStyle: 'short',
+}) : '—';
+const wa = value => {
+  const raw = String(value ?? '').trim();
+  if (!/^[+0-9() .-]{7,24}$/.test(raw)) return '';
+  let digits = raw.replace(/\D/g, '');
+  if (/^0[2-7]\d{7}$|^09\d{8}$/.test(digits)) digits = `593${digits.slice(1)}`;
+  else if (/^9\d{8}$/.test(digits)) digits = `593${digits}`;
+  else if (digits.startsWith('00')) digits = digits.slice(2);
+  return /^[1-9]\d{6,14}$/.test(digits) ? digits : '';
+};
+const ST = {
+  nuevo: 'Recibido', confirmado: 'Confirmado', en_camino: 'En camino',
+  en_proceso: 'En proceso', completado: 'Completado', cancelado: 'Cancelado',
+};
+const PAYMENT = {
+  pendiente: 'Pendiente', autorizado: 'Autorizado',
+  pagado_al_profesional: 'Pagado al profesional', reembolsado: 'Reembolsado',
+};
+const UNITS = { fijo: 'Precio fijo', por_hora: 'Por hora', emergencia_base: 'Tarifa de emergencia' };
+
 const ICO={
 emer:'<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.5"/><path d="m5.6 5.6 3.9 3.9m5 5 3.9 3.9m0-12.8-3.9 3.9m-5 5-3.9 3.9"/>',
 det:'<path d="M10 4l1.6 4.4L16 10l-4.4 1.6L10 16l-1.6-4.4L4 10l4.4-1.6z"/><path d="M18 14v5m-2.5-2.5h5"/>',
@@ -42,94 +61,167 @@ shield:'<path d="M12 3.5 5 6v5.5c0 4.2 3 7.6 7 9 4-1.4 7-4.8 7-9V6z"/><path d="m
 home:'<path d="M4 11 12 4l8 7M6 9.5V20h12V9.5M10 20v-5h4v5"/>'
 };
 const ico=n=>`<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICO[n]||''}</svg>`;
-// DISEÑO: IC ahora devuelve iconos SVG (se usa igual: ${IC[o.branch]})
-const IC={emer:ico('emer'),det:ico('det'),mec:ico('mec')};
-const logout=()=>sb.auth.signOut().then(()=>location.reload());
-async function profile(){
-  const {data:{session}}=await sb.auth.getSession();
-  if(!session)return null;
-  const {data}=await sb.from('profiles').select('*').eq('id',session.user.id).single();
-  return data;
-}
-function authView(el,done){
-  let reg=false;
-  const draw=()=>{
-    // DISEÑO: tarjeta centrada con etiquetas visibles (misma lógica y mismos ids)
-    el.innerHTML=`<div class="card auth"><h2>${reg?'Crear cuenta':'Iniciar sesión'}</h2>
-    <p class="note">${reg?'Con tu cuenta podrás seguir el estado de tus pedidos.':'Entra para ver y seguir tus pedidos.'}</p>
-    ${reg?'<label class="field"><span>Nombre completo</span><input id="n" autocomplete="name" placeholder="Ej. María Pérez"></label><label class="field"><span>Teléfono / WhatsApp</span><input id="t" inputmode="tel" autocomplete="tel" placeholder="Ej. 0999 999 999"></label>':''}
-    <label class="field"><span>Correo</span><input id="e" type="email" autocomplete="email" placeholder="tu@correo.com"></label>
-    <label class="field"><span>Contraseña</span><input id="p" type="password" autocomplete="${reg?'new-password':'current-password'}" placeholder="Mínimo 6 caracteres"></label>
-    ${reg?'':'<button type="button" class="linkbtn" id="fg">¿Olvidaste tu contraseña?</button>'}
-    <p class="note msg" id="m" hidden></p>
-    <button class="btn" id="go">${reg?'Crear cuenta':'Entrar'}</button><div class="spacer"></div>
-    <button class="btn sec" id="sw">${reg?'Ya tengo cuenta':'Crear cuenta nueva'}</button></div>`;
-    $('#sw').onclick=()=>{reg=!reg;draw()};
-    if($('#fg'))$('#fg').onclick=()=>forgotView(el,draw,$('#e').value.trim());
-    $('#go').onclick=async()=>{
-      const m=$('#m'),e=$('#e').value.trim(),p=$('#p').value;let r;
-      m.hidden=false;m.textContent='Un momento…';
-      if(reg){
-        const n=$('#n').value.trim(),t=$('#t').value.trim();
-        if(!n||t.replace(/\D/g,'').length<7){m.textContent='Escribe tu nombre y un teléfono válido.';return;}
-        r=await sb.auth.signUp({email:e,password:p,options:{data:{full_name:n,phone:t}}});
-        if(!r.error&&!r.data.session){m.textContent='Cuenta creada. Revisa tu correo para confirmarla y luego inicia sesión.';return;}
-      }else r=await sb.auth.signInWithPassword({email:e,password:p});
-      if(r.error){m.textContent=r.error.message;return;}
-      done();
-    };
-  };
-  draw();
+
+const sb = CONFIG.URL && CONFIG.KEY && window.supabase
+  ? window.supabase.createClient(CONFIG.URL, CONFIG.KEY)
+  : null;
+const ready = Promise.resolve(sb);
+
+const ERRORS = {
+  validation_failed: 'Revisa los datos de la solicitud e inténtalo de nuevo.',
+  invalid_contact: 'Ingresa un nombre y un número de teléfono válidos.',
+  catalog_unavailable: 'Este servicio ya no está disponible. Elige otro del catálogo.',
+  login_required: 'Inicia sesión para continuar.',
+  slot_unavailable: 'Ese horario ya no está disponible. Elige otra hora.',
+  order_changed: 'El pedido cambió. Actualiza la página y vuelve a intentar.',
+  quote_changed: 'El precio cambió. Revisa la cotización actualizada antes de enviar el pedido.',
+  rate_limited: 'Has alcanzado el límite de solicitudes. Vuelve a intentar más tarde.',
+  access_denied: 'Tu cuenta no tiene permiso para realizar esta acción.',
+  order_not_found: 'No encontramos el pedido con esos datos.',
+  provider_unavailable: 'El profesional no está disponible para ese servicio u horario.',
+  invalid_transition: 'El estado del pedido o del pago no permite este cambio.',
+  configuration_unavailable: 'Todavía falta conectar la aplicación a Supabase.',
+  service_unavailable: 'El servicio no responde por el momento. Intenta de nuevo.',
+};
+
+function appError(code) {
+  const error = new Error(Object.hasOwn(ERRORS, code) ? ERRORS[code] : ERRORS.service_unavailable);
+  error.code = code;
+  return error;
 }
 
-// ---- RESTABLECER CONTRASEÑA ----
-// Se leen al cargar, antes de que supabase-js limpie la URL
-let IS_RECOVERY=/type=recovery/.test(location.hash),LINK_ERR=/error_code=|error=access_denied/.test(location.hash);
-const RESET_REDIRECT=location.origin+'/';
-function forgotView(el,onBack,email=''){
-  el.innerHTML=`<div class="card auth"><h2>Restablecer contraseña</h2>
-  <p class="note">Escribe tu correo y te enviaremos un enlace para crear una nueva contraseña.</p>
-  <label class="field"><span>Correo</span><input id="fe" type="email" autocomplete="email" value="${esc(email)}" placeholder="tu@correo.com"></label>
-  <p class="note msg" id="fm" hidden></p>
-  <button class="btn" id="fgo">Enviar enlace</button><div class="spacer"></div>
-  <button class="btn sec" id="fback">Volver a iniciar sesión</button></div>`;
-  $('#fback').onclick=onBack;
-  $('#fgo').onclick=async()=>{
-    const m=$('#fm'),e=$('#fe').value.trim();m.hidden=false;
-    if(!e.includes('@')){m.textContent='Escribe un correo válido.';return;}
-    m.textContent='Enviando…';$('#fgo').disabled=true;
-    const {error}=await sb.auth.resetPasswordForEmail(e,{redirectTo:RESET_REDIRECT});
-    $('#fgo').disabled=false;
-    m.textContent=error?(/rate|seconds|limit/i.test(error.message)?'Espera un minuto antes de pedir otro enlace.':error.message):'Si el correo está registrado, recibirás un enlace en unos minutos. Revisa también la carpeta de spam.';
-  };
+async function rpc(name, args) {
+  const { data, error } = await sb.rpc(name, args);
+  if (error) throw appError(error.message);
+  return data;
 }
-function recoveryView(el,done){
-  el.innerHTML=`<div class="card auth"><h2>Nueva contraseña</h2>
-  <p class="note">Elige una contraseña nueva para tu cuenta.</p>
-  <label class="field"><span>Nueva contraseña</span><input id="np" type="password" autocomplete="new-password" placeholder="Mínimo 6 caracteres"></label>
-  <label class="field"><span>Repite la contraseña</span><input id="np2" type="password" autocomplete="new-password" placeholder="Repite la contraseña"></label>
-  <p class="note msg" id="rm" hidden></p>
-  <button class="btn" id="rgo">Guardar contraseña</button></div>`;
-  $('#rgo').onclick=async()=>{
-    const m=$('#rm'),a=$('#np').value,b=$('#np2').value;m.hidden=false;
-    if(a.length<6){m.textContent='La contraseña debe tener al menos 6 caracteres.';return;}
-    if(a!==b){m.textContent='Las contraseñas no coinciden.';return;}
-    m.textContent='Guardando…';$('#rgo').disabled=true;
-    const {error}=await sb.auth.updateUser({password:a});
-    if(error){$('#rgo').disabled=false;m.textContent=/session/i.test(error.message)?'El enlace expiró. Pide uno nuevo.':error.message;return;}
-    m.textContent='Contraseña actualizada. Entrando…';setTimeout(done,1200);
-  };
-}
-// Llamar al inicio de init(): si la página se abrió desde el enlace del correo, muestra el formulario
-function authLink(el,done){
-  if(!IS_RECOVERY&&!LINK_ERR)return false;
-  $('#nav').innerHTML='';
-  const clean=()=>{history.replaceState(null,'',location.pathname);IS_RECOVERY=false;LINK_ERR=false;};
-  if(IS_RECOVERY)recoveryView(el,()=>{clean();done()});
-  else{
-    el.innerHTML=`<div class="card auth"><h2>Enlace no válido</h2><p class="note">El enlace expiró o ya fue usado. Pide uno nuevo para restablecer tu contraseña.</p>
-    <button class="btn" id="nl">Pedir nuevo enlace</button></div>`;
-    $('#nl').onclick=()=>{clean();forgotView(el,()=>authView(el,done))};
+
+async function createOrder(payload) {
+  const { data, error } = await sb.auth.getSession();
+  if (error) throw appError('login_required');
+  const headers = { 'Content-Type': 'application/json' };
+  if (data.session) headers.Authorization = `Bearer ${data.session.access_token}`;
+  let response;
+  let result;
+  try {
+    response = await fetch('/api/orders', {
+      method: 'POST', headers, body: JSON.stringify(payload), signal: AbortSignal.timeout(15000),
+    });
+    result = await response.json();
+  } catch {
+    throw appError('service_unavailable');
   }
-  return true;
+  if (!response.ok) throw appError(result.error);
+  return result;
+}
+
+function whatsappLink(phone, message = '') {
+  const number = wa(phone);
+  return number ? `https://wa.me/${number}${message ? `?text=${encodeURIComponent(message)}` : ''}` : '';
+}
+
+function mapsLink(order) {
+  const search = order.lat != null && order.lng != null ? `${order.lat},${order.lng}` : order.address;
+  return search ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(search)}` : '';
+}
+
+function moneyBreakdown(quote, { operations = false } = {}) {
+  const line = (label, amount, className = '') => `<div${className ? ` class="${className}"` : ''}>
+    <dt>${esc(label)}</dt><dd>${esc(usd(amount))}</dd></div>`;
+  return `<dl class="price-lines">${line('Servicio', quote.base_amount)}
+    ${line('Recargos', quote.extra_amount)}${line('Subtotal', quote.subtotal_amount)}
+    ${operations ? `${line(`Comisión (${quote.platform_fee_pct ?? '—'} %)`, quote.platform_fee_amount)}
+      ${line('Neto del profesional', quote.provider_payout_amount)}` : ''}
+    ${line('Total al cliente', quote.total_amount, 'price-total')}</dl>`;
+}
+
+async function logout() {
+  const { error } = await sb.auth.signOut({ scope: 'local' });
+  if (error) throw appError('service_unavailable');
+  location.assign(location.pathname);
+}
+
+async function profile() {
+  const { data: { session }, error: sessionError } = await sb.auth.getSession();
+  if (sessionError) throw appError('service_unavailable');
+  if (!session) return null;
+  const { data, error } = await sb.from('profiles').select('id,full_name,phone,role').eq('id', session.user.id).single();
+  if (error) throw appError('service_unavailable');
+  return data;
+}
+
+function authView(el, done, { allowRegistration = true, title: signinTitle = 'Iniciar sesión' } = {}) {
+  let mode = 'signin';
+
+  function draw() {
+    const signup = mode === 'signup';
+    const recovery = mode === 'recovery';
+    const title = recovery ? 'Restablecer contraseña' : signup ? 'Crear cuenta' : signinTitle;
+    el.innerHTML = `<section class="panel auth" aria-labelledby="auth-title">
+      <h2 id="auth-title">${title}</h2>
+      <form>
+        ${signup ? `<label class="field">Nombre completo<input name="full_name" required minlength="2" maxlength="100" autocomplete="name"></label>
+          <label class="field">Teléfono / WhatsApp<input name="phone" type="tel" required maxlength="24" autocomplete="tel" placeholder="Ej. 099 123 4567"></label>` : ''}
+        <label class="field">Correo<input name="email" type="email" required maxlength="254" autocomplete="email"></label>
+        ${recovery ? '' : `<label class="field">Contraseña<input name="password" type="password" required minlength="6" maxlength="128" autocomplete="${signup ? 'new-password' : 'current-password'}"></label>`}
+        <p class="notice" aria-live="polite" hidden></p>
+        <button class="btn primary" type="submit">${recovery ? 'Enviar enlace' : signup ? 'Crear cuenta' : 'Entrar'}</button>
+      </form>
+      <div class="actions auth-links">
+        ${mode === 'signin' ? `<button type="button" class="btn ghost" data-auth-mode="recovery">Olvidé mi contraseña</button>
+          ${allowRegistration ? '<button type="button" class="btn ghost" data-auth-mode="signup">Crear cuenta</button>' : ''}` :
+          '<button type="button" class="btn ghost" data-auth-mode="signin">Volver a iniciar sesión</button>'}
+      </div></section>`;
+    for (const button of el.querySelectorAll('[data-auth-mode]')) {
+      button.addEventListener('click', () => { mode = button.dataset.authMode; draw(); el.querySelector('input').focus(); });
+    }
+    el.querySelector('form').addEventListener('submit', async event => {
+      event.preventDefault();
+      const form = event.currentTarget;
+      const button = form.querySelector('[type="submit"]');
+      const message = form.querySelector('.notice');
+      const fields = new FormData(form);
+      const email = fields.get('email').trim();
+      const password = fields.get('password');
+      const fullName = fields.get('full_name')?.trim();
+      const phone = wa(fields.get('phone'));
+      const report = (text, error = false) => {
+        message.textContent = text;
+        message.classList.toggle('error', error);
+        message.hidden = false;
+      };
+      button.disabled = true;
+      message.hidden = true;
+      try {
+        if (recovery) {
+          const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: `${location.origin}/restablecer.html` });
+          if (error) throw appError('service_unavailable');
+          report('Si hay una cuenta con ese correo, recibirás un enlace para restablecer tu contraseña.');
+          return;
+        }
+        if (signup && (!fullName || fullName.length < 2 || !phone)) {
+          report(ERRORS.invalid_contact, true);
+          return;
+        }
+        const { data, error } = signup
+          ? await sb.auth.signUp({ email, password, options: { data: { full_name: fullName, phone }, emailRedirectTo: `${location.origin}/` } })
+          : await sb.auth.signInWithPassword({ email, password });
+        if (error) {
+          report(signup ? 'Revisa los datos de tu cuenta e inténtalo de nuevo.' : 'Revisa tu correo y contraseña o solicita un enlace de recuperación.', true);
+          return;
+        }
+        if (!data.session) {
+          report('Revisa tu correo para confirmar la cuenta. Después podrás iniciar sesión.');
+          return;
+        }
+        await done();
+      } catch {
+        report(ERRORS.service_unavailable, true);
+      } finally {
+        button.disabled = false;
+      }
+    });
+  }
+
+  draw();
 }

@@ -1,2 +1,8 @@
-// Pega aquí los datos de Supabase (Project Settings > API)
-const CONFIG={URL:'https://hnbjglgfrvuiyjjrkxiw.supabase.co',KEY:'sb_publishable_qnmBerBR-BAEjafx_NEsMQ_7bktKrW-',WHATSAPP:'593978775471',GRUA_TXT:'Grúa desde $40 + $1.50/km (tarifario ANT vigente)'};
+// Los valores públicos se generan desde el entorno al compilar el sitio.
+const CONFIG = Object.freeze({
+  URL: '',
+  KEY: '',
+  SUPPORT_WHATSAPP: '',
+  DEFAULT_COMMISSION_PERCENT: 18,
+  ...window.A_PUNTO_CONFIG,
+});

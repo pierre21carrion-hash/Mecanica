@@ -1,12 +1,36 @@
-<!DOCTYPE html>
-<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Auto Asistencia · Panel</title>
-<meta name="color-scheme" content="light dark">
-<meta name="theme-color" content="#f6f5f2" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#141311" media="(prefers-color-scheme: dark)">
-<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css"></head>
-<body><header><span class="logo"><svg viewBox="0 0 28 28" aria-hidden="true"><rect width="28" height="28" rx="8"/><circle cx="14" cy="14" r="6.5"/><circle cx="14" cy="14" r="1.8"/></svg>Auto Asistencia · Panel</span><nav id="nav"></nav></header><main id="app"><p class="note">Cargando…</p></main>
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
-<script src="config.js"></script><script src="shared.js"></script><script src="admin.js"></script>
-</body></html>
+<!doctype html>
+<html lang="es-EC">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f6f8f4">
+  <meta name="description" content="Panel de operaciones de A Punto en Quito.">
+  <title>Operaciones · A Punto</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="admin.css">
+  <script src="runtime-config.js" defer></script>
+  <script src="vendor/supabase.js" defer></script>
+  <script src="config.js" defer></script>
+  <script src="shared.js" defer></script>
+  <script src="admin.js" defer></script>
+</head>
+<body class="operations-page">
+  <a class="skip-link" href="#app">Ir al contenido</a>
+  <header class="site-header">
+    <div class="shell operations-header">
+      <a class="brand" href="./" aria-label="A Punto, inicio">
+        <span class="admin-brand-mark" aria-hidden="true">A<span>.</span></span>
+        <span>A Punto</span>
+      </a>
+      <nav class="site-nav" id="nav" aria-label="Navegación principal"><a class="btn ghost" href="./">Vista cliente</a></nav>
+    </div>
+  </header>
+  <main id="app" class="operations-main" tabindex="-1">
+    <p class="note" role="status">Cargando el panel…</p>
+    <noscript>Activa JavaScript para acceder a operaciones.</noscript>
+  </main>
+</body>
+</html>
