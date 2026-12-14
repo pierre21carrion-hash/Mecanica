@@ -11,6 +11,12 @@ const mimeTypes = {
   css: 'text/css; charset=utf-8', jpg: 'image/jpeg', txt: 'text/plain; charset=utf-8',
 };
 
+async function notFound(incoming, outgoing) {
+  const page = await readFile(new URL('../dist/404.html', import.meta.url));
+  outgoing.writeHead(404, { 'Content-Type': mimeTypes.html, 'Cache-Control': 'no-store' });
+  outgoing.end(incoming.method === 'HEAD' ? undefined : page);
+}
+
 createServer(async (incoming, outgoing) => {
   try {
     const url = new URL(incoming.url, origin);
@@ -33,14 +39,14 @@ createServer(async (incoming, outgoing) => {
     }
     const path = url.pathname === '/' ? '/index.html' : url.pathname;
     if (!/^\/(?:vendor\/)?[a-z0-9-]+\.(?:html|js|css|jpg|txt)$/.test(path)) {
-      outgoing.writeHead(404);
-      return outgoing.end('No encontrado');
+      return await notFound(incoming, outgoing);
     }
     const file = await readFile(new URL(`../dist${path}`, import.meta.url));
     outgoing.writeHead(200, { 'Content-Type': mimeTypes[path.split('.').pop()], 'Cache-Control': 'no-store' });
     outgoing.end(incoming.method === 'HEAD' ? undefined : file);
   } catch (error) {
-    outgoing.writeHead(error.code === 'ENOENT' ? 404 : 500);
+    if (error.code === 'ENOENT') return await notFound(incoming, outgoing);
+    outgoing.writeHead(500);
     outgoing.end('No se pudo atender la solicitud.');
   }
 }).listen(port, '127.0.0.1', () => console.log(`A Punto · ${origin}`));

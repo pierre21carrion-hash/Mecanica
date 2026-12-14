@@ -13,7 +13,9 @@ export function readSettings(env = process.env) {
   if (!/^\d{1,3}(?:\.\d{1,2})?$/.test(rawCommission) || Number(rawCommission) > 100) {
     throw new Error('DEFAULT_COMMISSION_PERCENT debe estar entre 0 y 100 y tener hasta dos decimales.');
   }
-  return { URL: url, KEY: key, SUPPORT_WHATSAPP: whatsapp, DEFAULT_COMMISSION_PERCENT: Number(rawCommission), DEMO: demo };
+  const pilotServiceIds = (env.PILOT_SERVICE_IDS ?? '').split(',').map(id => id.trim()).filter(Boolean);
+  if (pilotServiceIds.some(id => !/^[a-z0-9_-]+$/.test(id))) throw new Error('PILOT_SERVICE_IDS requiere identificadores separados por comas.');
+  return { URL: url, KEY: key, SUPPORT_WHATSAPP: whatsapp, DEFAULT_COMMISSION_PERCENT: Number(rawCommission), DEMO: demo, PILOT_SERVICE_IDS: pilotServiceIds };
 }
 
 function readSupabaseUrl(value) {

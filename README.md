@@ -1,5 +1,15 @@
 # A Punto · Servicios a domicilio en Quito
 
+Para revisar la Fase 2, instala Node.js 24, ejecuta `npm ci` y después `npm run dev`. La portada, la búsqueda y la página 404 abren en `http://127.0.0.1:3000` incluso sin Supabase. El estado y las pruebas están en [ESTADO.md](ESTADO.md).
+
+### Configuración de la vista previa del piloto
+
+1. En un Supabase de pruebas activo, verifica las migraciones y habilita el Data API para `public`. Mantén `market_private` fuera de los esquemas expuestos.
+2. En Authentication → URL Configuration, añade la URL de prueba y su ruta `/restablecer.html` a las redirecciones permitidas.
+3. En Vercel → proyecto de pruebas → Settings → Environment Variables, selecciona **Preview**. Define `SUPABASE_URL` y `SUPABASE_ANON_KEY` del Supabase de pruebas. Usa la clave pública Publishable o anon. Define el WhatsApp oficial en `SUPPORT_WHATSAPP`, incluida la numeración `593`. Usa `.env.local` para la configuración equivalente en tu equipo.
+4. Define en `PILOT_SERVICE_IDS` los IDs de servicios con persona disponible, zona y precio revisados, separados por comas. Vacío muestra servicios reconocidos para consulta y reserva su contratación en la interfaz. Esta variable es pública y controla la presentación del catálogo.
+5. Con aprobación de Pierre, despliega la rama de trabajo como Preview. Comprueba allí el arranque, las rutas desconocidas, el enlace a WhatsApp y los flujos con cuentas y pedidos de prueba.
+
 Marketplace de oficios y servicios profesionales a domicilio en el Distrito Metropolitano de Quito. Evoluciona el prototipo Auto Asistencia e incluye reserva directa, propuestas comparables, emergencias, visitas técnicas y proyectos. El catálogo inicial reúne 41 oficios y 169 servicios de vehículos, hogar, construcción, técnicos especializados, tecnología y consultoría.
 
 **Pagos: fuera del alcance de esta fase**. Los importes, comisiones y ganancias son estimaciones. Operaciones mantiene las banderas de cobro interno/manual y el cliente coordina el pago con el profesional.

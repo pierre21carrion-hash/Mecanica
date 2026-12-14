@@ -1,0 +1,6 @@
+# Decisiones del piloto
+
+1. Mantener las pantallas y el estilo actual. Implementar búsqueda y solicitudes sobre sus puntos de entrada existentes.
+2. Asociar expresiones del cliente con IDs del catálogo existente para evitar promesas falsas y confusiones entre oficios. Duchas eléctricas, televisores y cortinas presentan alternativas cuando corresponda.
+3. Pedir aprobación explícita de cada servicio publicado en el piloto. Los registros encontrados antes de esa aprobación figuran con disponibilidad y precio por confirmar.
+4. Mantener el buscador operativo durante fallos remotos. Las sugerencias locales orientan y los resultados señalan si no se puede comprobar la disponibilidad.

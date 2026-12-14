@@ -90,6 +90,8 @@ try {
   await guest.getByRole('searchbox').fill('plomería');
   await guest.getByRole('button',{name:'Buscar',exact:true}).click();
   await guest.getByRole('heading',{name:'Resultados para plomería'}).waitFor();
+  assert.equal(new URL(guest.url()).searchParams.get('buscar'),'plomería');
+  await guest.reload();
   await guest.getByRole('button',{name:'Emergencia',exact:true}).click();
   await guest.getByRole('button',{name:'Continuar',exact:true}).click();
   await guest.locator('[name=q_instalacion]').selectOption('Baño');
@@ -120,6 +122,19 @@ try {
   await admin.getByText('Comisión estimada',{exact:true}).waitFor();
   await admin.getByRole('button',{name:'Políticas y comisiones'}).click();
   await admin.getByRole('heading',{name:'Reglas operativas'}).waitFor();
+  const offline=await open(null,360,'');
+  await offline.route('**/rest/v1/categories**',route=>route.fulfill({
+    status:503,json:{code:'fixture_error'},headers:{'Access-Control-Allow-Origin':'*'},
+  }));
+  await offline.reload();
+  await offline.getByText('Por ahora no podemos consultar los servicios.',{exact:true}).waitFor();
+  assert.equal(await offline.locator('.customer-category:not(:disabled)').count(),5);
+  await offline.getByRole('searchbox').fill('plom');
+  await offline.getByRole('button',{name:'plomero',exact:true}).waitFor();
+  await offline.getByRole('searchbox').fill('fuga');
+  await offline.getByRole('button',{name:'Buscar',exact:true}).click();
+  await offline.getByText('Por ahora no podemos comprobar qué servicios están disponibles.').waitFor();
+  assert.equal(await offline.getByRole('searchbox').inputValue(),'fuga');
   for (const page of pages) assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
   assert.deepEqual(exceptions,[]);
   console.log(`Edge: emergencia ${localPg ? 'con API y PostgreSQL real' : 'con fixture HTTP'}, cliente, profesional y operaciones en escritorio y móvil.`);

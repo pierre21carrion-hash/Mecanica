@@ -7,7 +7,7 @@ const dist = new URL('../dist/', import.meta.url);
 const vendor = new URL('vendor/', dist);
 const publicFiles = [
   'index.html', 'admin.html', 'restablecer.html', 'restablecer.js', 'config.js', 'shared.js',
-  'app.js', 'admin.js', 'style.css', 'customer.css', 'admin.css', 'hero.jpg',
+  'app.js', 'catalog-search.js', '404.html', '404.js', 'admin.js', 'style.css', 'customer.css', 'admin.css', 'hero.jpg',
   'market-ui.js', 'market.css', 'workspace.html', 'workspace.js', 'provider.js', 'ops-extended.js',
 ];
 if (config.DEMO) publicFiles.push('demo.html','demo.js');

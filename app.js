@@ -3,13 +3,9 @@
 const customerApp = $('#app');
 const modes = { agendado: 'Agendar servicio', emergencia: 'Emergencia', cotizacion: 'Pedir propuestas', visita_tecnica: 'Visita técnica', proyecto: 'Proyecto' };
 const stepNames = ['Servicio', 'Detalles', 'Ubicación', 'Revisión'];
-const defaultCategories = [
-  { id: 'mecanica', name: 'Mecánica', description: 'Diagnóstico y reparaciones a domicilio' },
-  { id: 'detailing', name: 'Detailing', description: 'Limpieza y cuidado de tu vehículo' },
-  { id: 'plomeria', name: 'Plomería', description: 'Fugas, grifería y destapes' },
-  { id: 'electricidad', name: 'Electricidad', description: 'Fallas e instalaciones eléctricas' },
-  { id: 'contratistas', name: 'Red de Contratistas', description: 'Remodelación y obras menores' },
-];
+const catalogSearch = window.A_PUNTO_SEARCH;
+const approvedIds = new Set(CONFIG.PILOT_SERVICE_IDS ?? []);
+const canRequest = service => catalogSearch.pilotIds.has(service.id) && (CONFIG.DEMO || approvedIds.has(service.id));
 const categoryIcons = {
   mecanica: 'mec', detailing: 'det', plomeria: 'drop',
   electricidad: 'pulse', contratistas: 'layers',
@@ -23,6 +19,7 @@ let customerProfile = null;
 let categories = [];
 let services = [];
 let catalogState = 'loading';
+let searchQuery = '';
 let view = 'home';
 let draft;
 let confirmation;
@@ -58,32 +55,55 @@ function display(newView, html, { focus = true } = {}) {
 }
 
 function homeCatalog() {
-  const list = catalogState === 'loaded' ? categories : defaultCategories;
   const note = catalogState === 'error'
-    ? '<p class="notice error" role="alert">El catálogo no está disponible. Intenta cargarlo de nuevo.</p>' + button('Recargar catálogo', 'reload')
+    ? '<p class="notice" role="status">Por ahora no podemos consultar los servicios.</p>' + helpLink() + button('Recargar catálogo', 'reload')
     : catalogState === 'loading'
       ? '<p class="note" role="status">Cargando el catálogo…</p>'
-      : list.length ? '<p class="note">Selecciona un oficio para consultar sus servicios.</p>'
-        : '<p class="notice">No hay servicios disponibles por el momento.</p>';
-  return `${note}
-      ${Object.entries(Object.groupBy(list, category => category.sector_group || 'Servicios en Quito')).map(([group, items]) =>
-        `<section class="market-category-section"><h3>${esc(group)}</h3><div class="customer-category-grid">
-        ${items.map(category => `
-          <button type="button" class="customer-category" data-action="category" data-id="${esc(category.id)}" ${catalogState !== 'loaded' ? 'disabled' : ''}>
-            <span class="customer-category-mark">${ico(categoryIcons[category.id] || 'box')}${ico('chev')}</span>
-            <strong>${esc(category.name)}</strong>
-            ${category.description ? `<span class="note">${esc(category.description)}</span>` : ''}
-          </button>`).join('')}
-      </div></section>`).join('')}`;
+      : '<p class="note">Selecciona un oficio para consultar sus servicios.</p>';
+  return `${note}<div class="customer-category-grid">${catalogSearch.groups.map(([id, name, ids]) => {
+    const available = catalogState === 'loaded' && services.some(service => ids.includes(service.id) && canRequest(service));
+    return `<button type="button" class="customer-category" data-action="pilot-category" data-id="${esc(id)}">
+      <span class="customer-category-mark">${ico(categoryIcons[id] || 'box')}${ico('chev')}</span>
+      <strong>${esc(name)}</strong><span class="note">${available ? 'Ver servicios' : 'Disponibilidad por confirmar'}</span></button>`;
+  }).join('')}</div>`;
 }
 
 function updateHomeCatalog() {
-  if (view !== 'home') return;
-  $('#home-catalog').innerHTML = homeCatalog();
-  $('.customer-search button').disabled = catalogState !== 'loaded';
+  if (view === 'home') $('#home-catalog').innerHTML = homeCatalog();
+  if (view === 'search') $('#search-results').innerHTML = searchResults(searchQuery);
+  updateSuggestions();
+}
+
+function helpLink(topic = '') {
+  const message = topic ? `Hola, necesito ayuda de A Punto con ${topic}.` : 'Hola, necesito ayuda con A Punto.';
+  const link = whatsappLink(CONFIG.SUPPORT_WHATSAPP, message);
+  return link ? `<a class="btn secondary" href="${esc(link)}" target="_blank" rel="noopener noreferrer">Consultar por WhatsApp</a>`
+    : '<p class="note">WhatsApp de A Punto pendiente de habilitar.</p>';
+}
+
+function searchForm(query = '') {
+  return `<form class="customer-search" role="search" data-form="search">
+    <label class="field"><span>¿Qué necesitas resolver?</span>
+      <input name="search" type="search" placeholder="Ej. fuga, limpieza o repisa" value="${esc(query)}"
+        maxlength="100" required aria-controls="search-suggestions" autocomplete="off"></label>
+    <button class="btn customer-cta" type="submit">Buscar</button>
+  </form><div id="search-suggestions" class="actions" aria-label="Sugerencias de búsqueda"></div>`;
+}
+
+function updateSuggestions() {
+  const panel = $('#search-suggestions');
+  if (!panel) return;
+  const query = $('[name="search"]').value;
+  panel.innerHTML = catalogSearch.suggestions(query, services, categories).map(label =>
+    `<button class="btn secondary" type="button" data-action="search-suggestion" data-query="${esc(label)}">${esc(label)}</button>`).join('');
 }
 
 function showHome(options) {
+  const url = new URL(location.href);
+  if (url.searchParams.has('buscar')) {
+    url.searchParams.delete('buscar');
+    history.replaceState(null, '', url);
+  }
   display('home', `
     <section class="customer-hero" aria-labelledby="customer-title">
       <div class="hero-visual">
@@ -104,11 +124,7 @@ function showHome(options) {
     </section>
     <section class="shell customer-services" aria-labelledby="servicios">
       <h2 id="servicios" tabindex="-1">¿En qué podemos ayudarte?</h2>
-      <form class="customer-search" role="search" data-form="search">
-        <label class="field"><span>Busca un oficio o servicio</span>
-          <input name="search" type="search" placeholder="Ej. plomería, WiFi o arquitectura" required></label>
-        <button class="btn customer-cta" type="submit" ${catalogState !== 'loaded' ? 'disabled' : ''}>Buscar</button>
-      </form>
+      ${searchForm()}
       <div id="home-catalog">${homeCatalog()}</div>
     </section>
     <section class="customer-guide" aria-labelledby="como-funciona">
@@ -157,15 +173,14 @@ async function loadCatalog() {
     sb.from('service_zones').select('id,name,lat,lng').order('name'),
   ]);
   if (groupResult.error || serviceResult.error) {
+    console.warn('A Punto: error de catálogo', groupResult.error?.code, serviceResult.error?.code);
     catalogState = 'error';
   } else {
     services = serviceResult.data ?? [];
     zones = zoneResult.data ?? [];
     const availableCategories = new Set(services.map(service => service.category_id));
     categories = (groupResult.data ?? []).filter(category => availableCategories.has(category.id));
-    const categoryOrder = defaultCategories.map(category => category.id);
-    const position = category => categoryOrder.includes(category.id) ? categoryOrder.indexOf(category.id) : categoryOrder.length;
-    categories.sort((a, b) => position(a) - position(b));
+
     catalogState = 'loaded';
   }
   updateHomeCatalog();
@@ -175,13 +190,15 @@ function begin(mode, categoryId = '', { serviceId = '', providerId = '', address
   if (catalogState !== 'loaded') {
     display('service', `<div class="customer-narrow customer-view">${backHome()}
       <div class="panel">
-        <h1>Catálogo de servicios</h1>
-        <p class="note">${catalogState === 'loading' ? 'El catálogo está cargando. Intenta nuevamente en unos segundos.' : 'No pudimos abrir el catálogo. Vuelve al inicio y comprueba la conexión.'}</p>
+        <h1>${esc(modes[mode] ?? 'Solicitar servicio')}</h1>
+        <p class="note">Por ahora no podemos consultar los servicios para esta solicitud.</p>
+        ${helpLink(modes[mode])}
         ${button('Volver al inicio', 'home')}
       </div></div>`);
     return;
   }
-  const firstMode = services.flatMap(service => service.category_id === categoryId ? serviceModes(service) : []);
+  if (serviceId && !services.some(service => service.id === serviceId && canRequest(service))) serviceId = '';
+  const firstMode = services.flatMap(service => service.category_id === categoryId && canRequest(service) ? serviceModes(service) : []);
   draft = {
     step: 0, mode: mode || (firstMode.includes('agendado') ? 'agendado' : firstMode[0] ?? 'agendado'), categoryId, serviceId,
     details: {}, address, zone, providerId, coupon: '', lat: null, lng: null, date: '', scheduledAt: '', slots: [], slotState: '',
@@ -194,17 +211,46 @@ function begin(mode, categoryId = '', { serviceId = '', providerId = '', address
 }
 
 function serviceCard(service) {
-  return `<article class="panel market-service"><h3>${esc(service.name)}</h3>${serviceFacts(service)}
-    <div class="actions">${serviceModes(service).map(mode => `<button class="btn secondary" type="button"
-      data-action="request-service" data-mode="${esc(mode)}" data-id="${esc(service.id)}">${esc(modes[mode])}</button>`).join('')}</div></article>`;
+  const available = canRequest(service);
+  return `<article class="panel market-service"><h3>${esc(service.name)}</h3>${available ? serviceFacts(service) :
+    '<p class="note">Disponibilidad y precio por confirmar.</p>'}
+    <div class="actions">${available ? serviceModes(service).map(mode => `<button class="btn secondary" type="button"
+      data-action="request-service" data-mode="${esc(mode)}" data-id="${esc(service.id)}">${esc(modes[mode])}</button>`).join('') : helpLink(service.name)}</div></article>`;
 }
 
-function searchCatalog(query) {
-  const normalize = value => value.toLowerCase().normalize('NFD').replace(/\p{Diacritic}/gu,'');
-  const term = normalize(query.trim());
-  const matches = services.filter(item => normalize(`${item.name} ${item.description} ${categoryOf(item.category_id)?.name ?? ''}`).includes(term));
-  display('catalog', `<section class="customer-view">${backHome()}<h1>Resultados para ${esc(query.trim())}</h1>
-    <div class="market-grid">${matches.map(serviceCard).join('') || '<p class="note">No encontramos servicios para esa búsqueda.</p>'}</div></section>`);
+function searchResults(query) {
+  if (catalogState !== 'loaded') return `<p class="notice" role="status">${catalogState === 'loading' ?
+    'Estamos consultando el catálogo…' : 'Por ahora no podemos comprobar qué servicios están disponibles.'}</p>
+    ${helpLink(query)}${catalogState === 'error' ? button('Recargar catálogo', 'reload') : ''}`;
+  const { matches, related } = catalogSearch.search(query, services, categories);
+  if (matches.length) return `<div class="market-grid">${matches.map(serviceCard).join('')}</div>`;
+  return `<p class="notice">Todavía no ofrecemos un servicio para esta búsqueda.</p>${helpLink(query)}
+    ${related.length ? `<h2>Servicios relacionados</h2><div class="market-grid">${related.map(serviceCard).join('')}</div>` : ''}`;
+}
+
+function searchCatalog(query, { share = true, focus = true } = {}) {
+  searchQuery = query.trim().slice(0, 100);
+  if (!searchQuery) return;
+  if (share) {
+    const url = new URL(location.href);
+    url.searchParams.set('buscar', searchQuery);
+    url.hash = '';
+    history.replaceState(null, '', url);
+  }
+  display('search', `<section class="customer-view customer-services">${backHome()}<h1>Resultados para ${esc(searchQuery)}</h1>
+    ${searchForm(searchQuery)}<div id="search-results">${searchResults(searchQuery)}</div></section>`, { focus });
+  updateSuggestions();
+}
+
+function showPilotCategory(id) {
+  const group = catalogSearch.groups.find(entry => entry[0] === id);
+  if (!group) return;
+  const [, name, ids] = group;
+  const rows = catalogState === 'loaded' ? services.filter(service => ids.includes(service.id)) : [];
+  display('catalog', `<section class="customer-view">${backHome()}<h1>${esc(name)}</h1>
+    ${rows.length ? `<div class="market-grid">${rows.map(serviceCard).join('')}</div>` :
+      '<p class="notice">Por ahora no podemos confirmar servicios para esta categoría.</p>'}
+    ${helpLink(name)}</section>`);
 }
 
 async function showCategory(id) {
@@ -251,7 +297,7 @@ async function showPublicProvider(id) {
 }
 
 function draftServices() {
-  return services.filter(service => service.category_id === draft.categoryId && serviceModes(service).includes(draft.mode));
+  return services.filter(service => canRequest(service) && service.category_id === draft.categoryId && serviceModes(service).includes(draft.mode));
 }
 
 function progress() {
@@ -285,7 +331,7 @@ function serviceFacts(service) {
 }
 
 function serviceForm() {
-  const available = categories.filter(category => services.some(service => service.category_id === category.id && serviceModes(service).includes(draft.mode)));
+  const available = categories.filter(category => services.some(service => canRequest(service) && service.category_id === category.id && serviceModes(service).includes(draft.mode)));
   const matching = draftServices();
   return `<h1 id="request-title">Elige el servicio</h1>
     <form id="request-form" data-form="service">
@@ -294,7 +340,8 @@ function serviceForm() {
         ${Object.entries(modes).map(([value, label]) => `
           <label><input type="radio" name="mode" value="${value}" ${draft.mode === value ? 'checked' : ''}>${esc(label)}</label>`).join('')}
       </fieldset>
-      ${available.length ? '' : '<p class="notice">Esta modalidad no tiene servicios disponibles.</p>'}
+      ${draft.mode === 'cotizacion' ? '<p class="note">Pide una cotización. A Punto puede preparar hasta tres propuestas cuando aplique.</p>' : ''}
+      ${available.length ? '' : '<p class="notice">Esta modalidad todavía no tiene servicios disponibles.</p>' + helpLink(modes[draft.mode])}
       <label class="field"><span>Oficio</span><select name="category" required>
         ${serviceOptions(available, draft.categoryId, 'Selecciona un oficio')}
       </select></label>
@@ -692,7 +739,7 @@ async function showAuth(resume = false) {
   </div>`);
   const section = $('#customer-auth');
   if (!await ready) {
-    section.innerHTML = '<p class="notice error" role="alert">El acceso a cuentas no está disponible en este momento.</p>';
+    section.innerHTML = '<p class="notice" role="status">Por ahora no podemos abrir el acceso a cuentas.</p>' + helpLink('mi cuenta');
     return;
   }
   if ($('#customer-auth') !== section) return;
@@ -841,6 +888,8 @@ document.addEventListener('click', event => {
     case 'schedule': begin('agendado'); break;
     case 'quote-request': begin('cotizacion'); break;
     case 'emergency': begin('emergencia'); break;
+    case 'pilot-category': showPilotCategory(control.dataset.id); break;
+    case 'search-suggestion': searchCatalog(control.dataset.query); break;
     case 'category': showCategory(control.dataset.id); break;
     case 'request-service': {
       const service = services.find(item => item.id === control.dataset.id);
@@ -915,6 +964,10 @@ customerApp.addEventListener('change', event => {
   }
 });
 
+customerApp.addEventListener('input', event => {
+  if (event.target.name === 'search') updateSuggestions();
+});
+
 customerApp.addEventListener('submit', event => {
   const kind = event.target.dataset.form;
   if (!kind) return;
@@ -961,17 +1014,21 @@ async function startCustomer() {
     history.replaceState(null, '', location.pathname + location.search);
     showTracking(ref, token);
   } else {
-    showHome({ focus: false });
-    if (['#servicios', '#como-funciona'].includes(location.hash)) openHomeSection(location.hash);
+    const sharedQuery = new URLSearchParams(location.search).get('buscar')?.trim();
+    if (sharedQuery) searchCatalog(sharedQuery, { share: false, focus: false });
+    else {
+      showHome({ focus: false });
+      if (['#servicios', '#como-funciona'].includes(location.hash)) openHomeSection(location.hash);
+    }
   }
   const client = await ready;
+  const link = supportLink();
+  const footer = $('#customer-support');
+  if (link) {
+    footer.href = link;
+    footer.hidden = false;
+  }
   if (client) {
-    const link = supportLink();
-    const footer = $('#customer-support');
-    if (link) {
-      footer.href = link;
-      footer.hidden = false;
-    }
     profile().then(me => {
       customerProfile = me;
       if (me) marketRows(sb.from('market_activity').select('id,title,detail,data').eq('kind','direccion').eq('owner_id',me.id))
@@ -989,7 +1046,7 @@ async function startCustomer() {
   if (!ref && view === 'home' && catalogState === 'loaded') {
     const url = new URLSearchParams(location.search);
     const service = services.find(item => item.id === url.get('servicio'));
-    if (service) begin(serviceModes(service)[0], service.category_id, { serviceId: service.id,
+    if (service && canRequest(service)) begin(serviceModes(service)[0], service.category_id, { serviceId: service.id,
       providerId: url.get('profesional') || '', address: url.get('direccion') || '', zone: url.get('sector') || '' });
   }
 }
