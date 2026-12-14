@@ -57,7 +57,7 @@ La portada pública adapta la estructura visual de [Autofix, de codewithsadee](h
    npm run dev
    ```
 
-4. Prueba una emergencia como invitado y conserva el enlace privado de seguimiento. Para una cita, crea una cuenta e inicia sesión. Si está habilitada la confirmación de correo, usa la bandeja de prueba Mailpit que muestra `supabase status`.
+4. Prueba urgencia, agenda y cotización con foto como invitado. Conserva la referencia y la clave privada. Para agendar necesitas al menos un proveedor de prueba elegible con un horario libre. Para cotizar debes habilitar un servicio con modalidad `cotizacion`. Si quieres probar la confirmación de correo de una cuenta, usa la bandeja de prueba Mailpit que muestra `supabase status`.
 
 5. Crea una cuenta distinta para operar. En el SQL Editor de Supabase Studio, reemplaza el correo y ejecuta:
 
@@ -76,7 +76,7 @@ La portada pública adapta la estructura visual de [Autofix, de codewithsadee](h
 
 1. En un proyecto Supabase de pruebas, ejecuta [supabase.sql](supabase.sql) una vez desde SQL Editor. Contiene todas las migraciones, en orden. Como alternativa, con la CLI inicializada, enlaza el proyecto de pruebas y ejecuta `supabase db push` para registrar las migraciones. Elige un solo método. [Flujo oficial de migraciones](https://supabase.com/docs/guides/deployment/database-migrations).
 2. Verifica que el Data API esté habilitado y exponga `public`. Conserva `market_private` fuera de las listas de esquemas expuestos y rutas de búsqueda adicionales. El SQL incluye permisos explícitos y añade `public.orders` a la publicación `supabase_realtime`.
-3. En **Authentication → URL Configuration**, define como **Site URL** el dominio del sitio. Agrega URLs completas para la raíz y `/restablecer.html` de cada entorno autorizado. Para desarrollo con este proyecto, agrega `http://127.0.0.1:3000/` y `http://127.0.0.1:3000/restablecer.html`. El flujo de invitado acepta emergencias mediante la clave pública. Mantén desactivado **Anonymous Sign-Ins** en Supabase Auth para reservar las citas a cuentas registradas.
+3. En **Authentication → URL Configuration**, define como **Site URL** el dominio del sitio. Agrega URLs completas para la raíz y `/restablecer.html` de cada entorno autorizado. Para desarrollo con este proyecto, agrega `http://127.0.0.1:3000/` y `http://127.0.0.1:3000/restablecer.html`. Los pedidos de invitado usan la clave pública mediante la operación de pedidos. Mantén desactivado **Anonymous Sign-Ins** en Supabase Auth, ya que el flujo no crea usuarios anónimos.
 4. En Vercel, selecciona **Other** y la carpeta raíz del proyecto. Define `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPPORT_WHATSAPP` y `DEFAULT_COMMISSION_PERCENT` por entorno. Apunta Preview a una base de pruebas. `vercel.json` construye y sirve `dist`, y monta `/api/orders` en Node.js. Para publicar desde el repositorio de GitHub, aplica los cambios a una rama de ese repositorio y despliega un Preview antes de promoverlo. [Configuración de compilación en Vercel](https://vercel.com/docs/builds/configure-a-build).
 5. Crea la cuenta administradora con el SQL de arranque local. Si quieres personalizar el correo de recuperación, copia [email-restablecer.html](email-restablecer.html) en **Authentication → Emails → Reset Password**.
 
@@ -148,9 +148,16 @@ Para ejecutar las pruebas de PostgreSQL en la base local de Supabase ya migrada,
 ```sh
 psql -X -v ON_ERROR_STOP=1 'postgresql://postgres:postgres@127.0.0.1:54322/postgres' -f supabase/tests/marketplace.sql
 psql -X -v ON_ERROR_STOP=1 'postgresql://postgres:postgres@127.0.0.1:54322/postgres' -f supabase/tests/marketplace_workflows.sql
+psql -X -v ON_ERROR_STOP=1 'postgresql://postgres:postgres@127.0.0.1:54322/postgres' -f supabase/tests/guest_intake.sql
 ```
 
-La prueba de navegador se ejecuta con `node tests/browser-smoke.mjs` después de compilar, con Playwright disponible. `PLAYWRIGHT_MODULE` permite indicar un módulo instalado fuera del proyecto y `BROWSER_CHANNEL` selecciona el navegador (Edge por defecto). La prueba usa respuestas de Auth y Realtime simuladas. Para ejecutar el camino de invitado contra PostgreSQL, usa `APUNTO_BROWSER_PG=1` y apunta las variables `PGHOST`, `PGPORT`, `PGDATABASE` y `PGUSER` a una base local migrada de pruebas. Ese camino registra una emergencia de prueba.
+La prueba de navegador se ejecuta con `node tests/browser-smoke.mjs` después de compilar, con Playwright disponible. `PLAYWRIGHT_MODULE` permite indicar un módulo instalado fuera del proyecto y `BROWSER_CHANNEL` selecciona el navegador (Edge por defecto). La prueba usa respuestas de Auth y Realtime simuladas. Para ejecutar los tres pedidos de invitado contra PostgreSQL, usa `APUNTO_BROWSER_PG=1` y apunta `PGHOST`, `PGPORT`, `PGDATABASE` y `PGUSER` a una base local desechable, migrada y con un profesional elegible de plomería. Este recorrido guarda pedidos y una foto de prueba. Nunca apuntes a producción.
+
+### Migración de pedidos sin cuenta
+
+La migración `20261214201936_guest_orders_with_photo.sql` habilita la nueva operación de pedido y una tabla privada para el horario, el importe inicial y una foto JPEG de hasta 256 KiB. El navegador reduce la foto antes de enviarla. Operaciones puede consultarla desde el detalle del pedido. La consulta por referencia y clave devuelve el estado y los importes permitidos. Para actualizar una base existente de pruebas, aplica la migración nueva en orden antes de probar el frontend nuevo.
+
+Para volver atrás, revierte el frontend y utiliza la función anterior de pedidos. Deja la migración aplicada para conservar fotos, claves y pedidos que ya entraron. Si se requiere retirar la operación nueva, revoca su ejecución por separado tras reconciliar los pedidos. Eliminar la tabla borraría las fotos y no forma parte del rollback.
 
 Regenera el archivo acumulado con `npm run sql:sync` al añadir una migración.
 

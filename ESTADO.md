@@ -1,5 +1,13 @@
 # Estado del piloto A Punto
 
+## Fase 3
+
+Urgencia, agenda y cotización aceptan contacto sin cuenta. La agenda reserva un cupo real y revalida el importe al confirmar. La cotización exige descripción y foto; el cliente ve «Precio por confirmar» mientras operaciones revisa. La foto y el pedido se guardan en la misma transacción, y repetir el envío con el mismo ID conserva la referencia. Al fallar el catálogo, el formulario de ayuda conserva lo que se escribió y prepara el texto para WhatsApp.
+
+El seguimiento requiere referencia más clave privada, y muestra fecha, profesional cuando se asigna, importe inicial y total cuando aplican. La foto enviada, el contacto y la dirección quedan fuera de la respuesta. El acceso a la foto se limita a operaciones. Las decisiones sobre asignación, precio de la cotización y garantía siguen a cargo de A Punto.
+
+Verificación local con PostgreSQL 16 aislado y esquemas mínimos de Supabase. Se aplicaron las migraciones, se probaron las reglas de pedidos, fotos, rechazo de claves incorrectas y acceso por rol. El navegador usa Auth y Realtime simulados. Queda pendiente verificar Supabase alojado, disponibilidad de profesionales y el número oficial de WhatsApp. Fase 4 sigue pendiente.
+
 ## Fase 2
 
 La rama `fase-2-buscador` parte de `16cbb31`. La búsqueda y sus sugerencias siguen disponibles durante una caída del catálogo. Las cinco categorías se muestran como temas para consultar. Solo los servicios aprobados en la configuración presentan precio y contratación en la interfaz. Cuando falta un servicio concreto, la portada puede mostrar alternativas claramente identificadas.

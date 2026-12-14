@@ -4,3 +4,5 @@
 2. Asociar expresiones del cliente con IDs del catálogo existente para evitar promesas falsas y confusiones entre oficios. Duchas eléctricas, televisores y cortinas presentan alternativas cuando corresponda.
 3. Pedir aprobación explícita de cada servicio publicado en el piloto. Los registros encontrados antes de esa aprobación figuran con disponibilidad y precio por confirmar.
 4. Mantener el buscador operativo durante fallos remotos. Las sugerencias locales orientan y los resultados señalan si no se puede comprobar la disponibilidad.
+5. Guardar una foto JPEG pequeña por solicitud en la misma transacción que crea el pedido. Así un reintento conserva la referencia y la foto y un envío fallido no deja archivos huérfanos.
+6. Mostrar el importe de los trabajos inciertos como pendiente hasta que operaciones registre un ajuste de precio. Los pedidos regulares conservan el importe inicial calculado por PostgreSQL.

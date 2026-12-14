@@ -80,10 +80,12 @@ const ERRORS = {
   order_not_found: 'No encontramos el pedido con esos datos.',
   provider_unavailable: 'El profesional no está disponible para ese servicio u horario.',
   invalid_transition: 'El estado del pedido o del pago no permite este cambio.',
-  configuration_unavailable: 'Todavía falta conectar la aplicación a Supabase.',
+  configuration_unavailable: 'Por ahora no podemos registrar solicitudes en línea.',
   coupon_invalid: 'El cupón no está vigente.',
   cancellation_window: 'La cita ya está dentro del plazo de cancelación. Contacta a operaciones.',
   service_unavailable: 'El servicio no responde por el momento. Intenta de nuevo.',
+  invalid_photo: 'No pudimos aceptar la foto. Vuelve a los detalles y elige otra imagen.',
+  photo_required: 'Describe el trabajo y adjunta una foto para pedir la cotización.',
 };
 
 function appError(code) {

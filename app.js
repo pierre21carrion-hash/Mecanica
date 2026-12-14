@@ -2,6 +2,8 @@
 
 const customerApp = $('#app');
 const modes = { agendado: 'Agendar servicio', emergencia: 'Emergencia', cotizacion: 'Pedir propuestas', visita_tecnica: 'Visita técnica', proyecto: 'Proyecto' };
+const contactWindows = [['manana','Por la mañana'],['tarde','Por la tarde'],['flexible','Cualquier horario']];
+const contactLabel = value => contactWindows.find(([id]) => id === value)?.[1];
 const stepNames = ['Servicio', 'Detalles', 'Ubicación', 'Revisión'];
 const catalogSearch = window.A_PUNTO_SEARCH;
 const approvedIds = new Set(CONFIG.PILOT_SERVICE_IDS ?? []);
@@ -139,7 +141,7 @@ function showHome(options) {
         </div>
         <div class="customer-questions">
           <h3>Preguntas frecuentes</h3>
-          <details><summary>¿Puedo pedir asistencia sin cuenta?</summary><p>Sí, para emergencias. Recibirás un enlace privado de seguimiento.</p></details>
+          <details><summary>¿Puedo pedir asistencia sin cuenta?</summary><p>Sí. Puedes pedir una urgencia, agendar o solicitar una cotización. Guarda la referencia y la clave privada para seguir tu pedido.</p></details>
           <details><summary>¿Cómo se define el precio?</summary><p>El catálogo muestra rangos referenciales. Los ajustes requieren tu aprobación.</p></details>
         </div>
       </div>
@@ -187,27 +189,36 @@ async function loadCatalog() {
 }
 
 function begin(mode, categoryId = '', { serviceId = '', providerId = '', address = '', zone = '' } = {}) {
-  if (catalogState !== 'loaded') {
-    display('service', `<div class="customer-narrow customer-view">${backHome()}
-      <div class="panel">
-        <h1>${esc(modes[mode] ?? 'Solicitar servicio')}</h1>
-        <p class="note">Por ahora no podemos consultar los servicios para esta solicitud.</p>
-        ${helpLink(modes[mode])}
-        ${button('Volver al inicio', 'home')}
-      </div></div>`);
+  if (catalogState !== 'loaded' || (mode && !services.some(service => canRequest(service) && serviceModes(service).includes(mode)))) {
+    showOfflineRequest(mode);
     return;
   }
   if (serviceId && !services.some(service => service.id === serviceId && canRequest(service))) serviceId = '';
   const firstMode = services.flatMap(service => service.category_id === categoryId && canRequest(service) ? serviceModes(service) : []);
   draft = {
     step: 0, mode: mode || (firstMode.includes('agendado') ? 'agendado' : firstMode[0] ?? 'agendado'), categoryId, serviceId,
-    details: {}, address, zone, providerId, coupon: '', lat: null, lng: null, date: '', scheduledAt: '', slots: [], slotState: '',
+    details: {}, address, zone, providerId, coupon: '', lat: null, lng: null, date: '', scheduledAt: '', slots: [], slotState: '', contactWindow: '',
     name: customerProfile?.full_name ?? '', phone: customerProfile?.phone ?? '',
     requestId: crypto.randomUUID(), quote: null, busy: false, error: '',
   };
   const options = draftServices();
   if (options.length === 1) draft.serviceId = options[0].id;
   renderStep();
+}
+
+function showOfflineRequest(mode) {
+  const title = modes[mode] ?? 'Solicitar servicio';
+  display('offline-request', `<section class="customer-narrow customer-view">${backHome()}<div class="panel">
+    <h1>${esc(title)}</h1>
+    <p class="notice">Por ahora no podemos registrar el pedido en línea. Puedes preparar un mensaje para el equipo.</p>
+    <form data-form="offline-request" data-mode="${esc(mode ?? '')}">
+      <label class="field"><span>¿Qué necesitas resolver?</span><textarea name="problem" minlength="3" maxlength="300" required></textarea></label>
+      <label class="field"><span>Sector de Quito</span><input name="sector" maxlength="80" required></label>
+      <label class="field"><span>Horario que te sirve</span><input name="when" maxlength="80" required></label>
+      <button class="btn primary" type="submit">Preparar mensaje</button>
+    </form>
+    <div id="offline-help" aria-live="polite">${helpLink(title)}</div>
+  </div></section>`);
 }
 
 function serviceCard(service) {
@@ -372,15 +383,19 @@ function questionInput(question) {
 
 function questionsForm() {
   const questions = answersFor(categoryOf(draft.categoryId), draft.mode);
+  const photoRequired = draft.mode === 'cotizacion';
   return `<h1 id="request-title">Cuéntanos qué necesitas</h1>
     <p class="note">${esc(activeService().name)}</p>
     <form id="request-form" data-form="details">
       ${questions.map(questionInput).join('')}
-      <label class="field"><span>Notas adicionales <small>(opcional)</small></span>
-        <textarea name="notes" rows="3" maxlength="1000" placeholder="Información que ayude al profesional">${esc(draft.details.notes)}</textarea>
+      <label class="field"><span>${photoRequired ? 'Describe el trabajo que quieres cotizar' : 'Cuéntanos el problema (opcional)'}</span>
+        <textarea name="notes" rows="3" maxlength="1000" ${photoRequired ? 'required minlength="10"' : ''}>${esc(draft.details.notes)}</textarea>
       </label>
-      ${customerProfile ? `<label class="field"><span>Foto opcional</span><input type="file" name="photo" accept="image/jpeg,image/png,image/webp"></label>
-        ${draft.photo ? `<p class="note">Archivo seleccionado · ${esc(draft.photo.name)}</p>` : ''}` : ''}
+      <label class="field"><span>${photoRequired ? 'Foto del trabajo (obligatoria)' : 'Foto del problema (opcional)'}</span>
+        <input type="file" name="photo" accept="image/jpeg,image/png,image/webp" ${photoRequired && !draft.photo ? 'required' : ''}></label>
+      ${draft.photo ? `<p class="note">Foto seleccionada · ${esc(draft.photo.name)}</p>${button('Quitar foto', 'remove-photo', 'ghost')}` : ''}
+      <p class="note">Usa una imagen del problema. Evita incluir caras, documentos o datos personales.</p>
+      <p id="photo-error" class="notice error" role="alert" hidden></p>
       <div class="actions"><button type="submit" class="btn primary">Continuar</button></div>
     </form>`;
 }
@@ -407,12 +422,11 @@ function slotOptions() {
 
 function locationForm() {
   const scheduled = draft.mode === 'agendado';
-  const signedIn = Boolean(customerProfile);
   const canReview = !scheduled || draft.slots.some(slot => slot.available);
   return `<h1 id="request-title">Ubicación y contacto</h1>
     <form id="request-form" data-form="location">
       ${savedAddresses.length ? `<label class="field"><span>Direcciones guardadas</span><select name="saved">${serviceOptions(savedAddresses,'','Elige una dirección guardada')}</select></label>` : ''}
-      <label class="field"><span>Sector</span><select name="zone">${serviceOptions(zones,draft.zone,'Selecciona un sector de Quito')}</select></label>
+      <label class="field"><span>Sector</span><select name="zone" required>${serviceOptions(zones,draft.zone,'Selecciona un sector de Quito')}</select></label>
       <label class="field"><span>Dirección en Quito</span>
         <input name="address" autocomplete="street-address" minlength="3" maxlength="500" required
           placeholder="Calle, número y sector" value="${esc(draft.address)}">
@@ -427,18 +441,18 @@ function locationForm() {
           <input type="date" name="date" min="${today()}" max="${advanceDay(today(), 30)}" value="${esc(draft.date)}" required>
         </label>
         <div id="customer-slots" aria-live="polite">${slotOptions()}</div>
-      </div>` : ''}
+      </div>` : `<label class="field"><span>Horario que te sirve</span><select name="contact_window" required>
+        ${serviceOptions(contactWindows.map(([id,name]) => ({id,name})),draft.contactWindow,'Selecciona un horario')}
+      </select></label>`}
       <div class="field-grid">
         <label class="field"><span>Nombre de contacto</span><input name="name" autocomplete="name" value="${esc(draft.name)}" minlength="2" maxlength="100" required></label>
         <label class="field"><span>Teléfono o WhatsApp</span><input name="phone" type="tel" autocomplete="tel" value="${esc(draft.phone)}"
           placeholder="099 123 4567" minlength="7" maxlength="25" required></label>
       </div>
-      ${draft.mode !== 'emergencia' && !signedIn ? '<p class="note">Inicia sesión o crea una cuenta. Conservaremos los datos de esta solicitud.</p>' : ''}
+      ${zones.length ? '' : '<p class="notice">Por ahora no podemos consultar los sectores.</p>' + helpLink(activeService().name)}
       ${formError()}
       <div class="actions">
-        ${draft.mode !== 'emergencia' && !signedIn
-          ? button('Iniciar sesión para continuar', 'resume-auth', 'primary')
-          : `<button id="location-next" type="submit" class="btn primary" ${canReview ? '' : 'disabled'}>Revisar solicitud</button>`}
+        <button id="location-next" type="submit" class="btn primary" ${canReview ? '' : 'disabled'}>Revisar solicitud</button>
       </div>
     </form>`;
 }
@@ -449,6 +463,7 @@ function saveLocation(form) {
   draft.name = String(data.get('name') ?? '').trim();
   draft.phone = String(data.get('phone') ?? '').trim();
   draft.zone = String(data.get('zone') ?? '');
+  draft.contactWindow = String(data.get('contact_window') ?? '');
   const nextDate = String(data.get('date') ?? '');
   if (nextDate !== draft.date) {
     draft.date = nextDate;
@@ -532,23 +547,30 @@ function reviewForm() {
   if (draft.details.notes) rows.push(['Notas', draft.details.notes]);
   rows.push(['Dirección', draft.address], ['Contacto', `${draft.name} · ${draft.phone}`]);
   if (draft.scheduledAt) rows.push(['Fecha y hora', fdate(draft.scheduledAt)]);
+  else if (draft.contactWindow) rows.push(['Horario preferido', contactLabel(draft.contactWindow)]);
+  if (draft.photo) rows.push(['Foto', 'Adjunta a la solicitud']);
+  const pendingPrice = draft.mode === 'cotizacion';
   const note = service.unit === 'por_hora'
     ? 'El estimado corresponde a la primera hora. Las horas adicionales se cotizan con el equipo.'
-    : 'El precio es referencial. El equipo confirmará el valor final y cualquier ajuste.';
+    : draft.mode === 'agendado' && service.unit === 'fijo'
+      ? 'Este es el precio de la reserva. Cualquier extra requiere tu aprobación.'
+      : 'Este es el importe inicial. El equipo confirmará el alcance contigo antes de cualquier ajuste.';
   return `<h1 id="request-title">Revisa tu solicitud</h1>
     <dl class="customer-summary">${rows.map(([key, value]) => summaryRow(key, value)).join('')}</dl>
-    ${draft.quote ? moneyBreakdown(draft.quote) + `<p class="note">${esc(note)}</p>` : draft.busy ? '<p class="note" role="status">Calculando el precio estimado…</p>' : ''}
-    <p class="note">El pago se coordinará con el profesional.</p>
-    <form class="market-search" data-form="coupon"><label class="field"><span>Cupón (opcional)</span><input name="coupon" maxlength="24" value="${esc(draft.coupon)}"></label>
-      <button class="btn secondary" type="submit" ${draft.busy ? 'disabled' : ''}>Aplicar cupón</button></form>
+    ${pendingPrice ? '<p class="notice">Precio por confirmar. Revisaremos la foto y te avisaremos antes de iniciar el trabajo.</p>' :
+      draft.quote ? moneyBreakdown(draft.quote) + `<p class="note">${esc(note)}</p>` : draft.busy ? '<p class="note" role="status">Calculando el precio estimado…</p>' : ''}
+    <p class="note">Si corresponde una seña, A Punto te confirmará el monto antes. El saldo se paga al aprobar el trabajo.</p>
+    ${pendingPrice ? '' : `<form class="market-search" data-form="coupon"><label class="field"><span>Cupón (opcional)</span><input name="coupon" maxlength="24" value="${esc(draft.coupon)}"></label>
+      <button class="btn secondary" type="submit" ${draft.busy ? 'disabled' : ''}>Aplicar cupón</button></form>`}
     ${formError()}
     <div class="actions">
-      ${draft.quote
+      ${draft.quote || pendingPrice
         ? `<button type="button" class="btn primary" data-action="submit" ${draft.busy ? 'disabled' : ''}>
           ${draft.busy ? 'Enviando…' : draft.mode === 'emergencia' ? 'Solicitar asistencia' : 'Enviar solicitud'}
         </button>`
         : draft.busy ? '' : button('Volver a cotizar', 'quote', 'primary')}
-    </div>`;
+    </div>
+    ${draft.error ? helpLink(service.name) : ''}`;
 }
 
 async function loadQuote(message = '') {
@@ -571,8 +593,9 @@ async function loadQuote(message = '') {
 }
 
 async function submitOrder() {
-  if (draft.busy || !draft.quote) return;
+  if (draft.busy || (!draft.quote && draft.mode !== 'cotizacion')) return;
   const currentDraft = draft;
+  draft.submitting = true;
   draft.busy = true;
   draft.error = '';
   renderStep({ focus: false });
@@ -581,31 +604,22 @@ async function submitOrder() {
       service_id: draft.serviceId, details: draft.details, address: draft.address,
       lat: draft.lat, lng: draft.lng, scheduled_at: draft.scheduledAt || null,
       guest_name: draft.name, guest_phone: draft.phone, request_id: draft.requestId,
-      quoted_total: Number(draft.quote.total_amount),
+      ...(draft.mode === 'cotizacion' ? {} : { quoted_total: Number(draft.quote.total_amount) }),
       request_mode: draft.mode, zone_id: draft.zone || null, provider_id: draft.providerId || null, coupon: draft.coupon || null,
+      contact_window: draft.contactWindow || null, photo_base64: draft.photo?.base64 ?? null,
     });
-    let photoNotice = '';
-    if (currentDraft.photo && customerProfile) {
-      try {
-        const row=await marketRows(sb.from('orders').select('id').eq('ref',result.ref).single());
-        const path=await uploadMarketMedia(currentDraft.photo,customerProfile.id,row.id,'imagen');
-        await marketAction('foto',row.id,{ data:{path} });
-      } catch (error) { photoNotice=`El pedido quedó registrado. ${error.message} Puedes adjuntar la foto desde Mis pedidos.`; }
-    }
     if (draft !== currentDraft || view !== 'request') return;
-    confirmation = { result, serviceName: activeService().name, photoNotice };
+    confirmation = { result, serviceName: activeService().name, mode: draft.mode };
+    draft = null;
     showConfirmation();
   } catch (error) {
     if (draft !== currentDraft || view !== 'request') return;
+    draft.submitting = false;
     draft.busy = false;
     draft.error = error.message;
     if (error.code === 'quote_changed') {
       draft.quote = null;
       await loadQuote('El precio cambió. Revisa el nuevo estimado antes de confirmar.');
-    } else if (error.code === 'login_required' && draft.mode !== 'emergencia') {
-      customerProfile = null;
-      draft.step = 2;
-      showAuth(true);
     } else if (error.code === 'slot_unavailable') {
       draft.step = 2;
       renderStep();
@@ -624,6 +638,7 @@ function supportLink(ref) {
 function trackingUrl(ref, token) {
   const url = new URL(location.href);
   url.search = '';
+  url.search = '';
   url.hash = new URLSearchParams({ ref, clave: token }).toString();
   return url.href;
 }
@@ -633,17 +648,17 @@ function orderStatus(status) {
 }
 
 function showConfirmation() {
-  const { result, serviceName, photoNotice } = confirmation;
+  const { result, serviceName, mode } = confirmation;
   const support = supportLink(result.ref);
   display('confirmation', `<div class="customer-narrow customer-view">
     <div class="panel">
       <span class="customer-success-symbol">${ico('check')}</span>
       <h1>Recibimos tu solicitud</h1>
       <p class="note">${esc(serviceName)} · El equipo revisará la solicitud y se pondrá en contacto contigo.</p>
-      ${photoNotice ? `<p class="notice">${esc(photoNotice)}</p>` : ''}
+      ${result.photo_attached ? '<p class="note">Foto recibida por el equipo de A Punto.</p>' : ''}
       <div class="customer-ref"><span>Referencia del pedido</span><strong>${esc(result.ref)}</strong></div>
       <div class="customer-order-heading"><span>Estado del servicio</span>${orderStatus(result.flow_status || result.status)}</div>
-      ${moneyBreakdown(result)}
+      ${mode === 'cotizacion' ? '<p class="notice">Precio por confirmar</p>' : moneyBreakdown(result)}
       ${result.tracking_token ? `<div class="customer-track-details">
         <p>Guarda el enlace o la clave privada para seguir este pedido.</p>
         <p class="note">Clave de seguimiento <samp>${esc(result.tracking_token)}</samp></p>
@@ -652,7 +667,7 @@ function showConfirmation() {
       <div class="actions">
         ${result.tracking_token ? button('Ver seguimiento', 'track-confirmation', 'primary') : '<a class="btn primary" href="workspace.html">Abrir mis pedidos</a>'}
         ${result.tracking_token ? button('Copiar enlace de seguimiento', 'copy-tracking') : ''}
-        ${support ? `<a class="btn secondary" href="${esc(support)}" target="_blank" rel="noopener noreferrer">${ico('chat')} WhatsApp</a>` : ''}
+        ${support ? `<a class="btn secondary" href="${esc(support)}" target="_blank" rel="noopener noreferrer">${ico('chat')} WhatsApp</a>` : '<p class="note">WhatsApp de A Punto pendiente de habilitar.</p>'}
         ${button('Volver al inicio', 'home', 'ghost')}
       </div>
     </div>
@@ -680,12 +695,14 @@ function showTracking(ref = '', token = '') {
         <div class="field-grid">
           <label class="field"><span>Referencia</span><input name="ref" required maxlength="40" autocapitalize="characters"
             value="${esc(ref)}" autocomplete="off"></label>
-          <label class="field"><span>Clave privada</span><input name="token" required maxlength="36" spellcheck="false" autocapitalize="off"
+          <label class="field"><span>Clave privada</span><input type="password" name="token" required maxlength="36" spellcheck="false" autocapitalize="off"
             value="${esc(token)}" autocomplete="off"></label>
         </div>
         <div class="actions"><button class="btn primary" type="submit">Consultar estado</button></div>
       </form>
       <div id="tracking-result" class="customer-track-details" aria-live="polite"></div>
+      <p class="note">Si perdiste la referencia o la clave, contacta a A Punto para verificar tu identidad.</p>
+      ${helpLink('recuperar el acceso a mi pedido')}
     </div></div>`);
   if (ref && token) loadTracking(ref, token);
 }
@@ -707,14 +724,23 @@ async function loadTracking(ref, token, quiet = false) {
     if (view !== 'track' || tracking !== current) return;
     if (!result) throw new Error('Revisa la referencia y la clave de seguimiento.');
     const support = supportLink(result.ref);
-    target.innerHTML = `<div class="customer-order-heading"><h2>${esc(result.service_name || 'Servicio solicitado')}</h2>${orderStatus(result.status)}</div>
+    const progress = result.flow_status || result.status;
+    const state = ['cancelado','rechazado','expirado','en_disputa'].includes(progress) ? marketLabel(progress) :
+      result.price_pending ? 'Precio por confirmar' : result.payment_status === 'pagado_al_profesional' ? 'Pagado' : marketLabel(progress);
+    const avatar = /^https:\/\//.test(result.provider_photo ?? '') ? result.provider_photo : '';
+    target.innerHTML = `<div class="customer-order-heading"><h2>${esc(result.service_name || 'Servicio solicitado')}</h2><span class="badge">${esc(state)}</span></div>
       <dl class="customer-summary">
         ${summaryRow('Referencia', result.ref)}
         ${result.scheduled_at ? summaryRow('Fecha y hora', fdate(result.scheduled_at)) : ''}
-        ${summaryRow('Total', usd(result.total_amount))}
-        ${summaryRow('Estado', marketLabel(result.flow_status || result.status))}
+        ${result.contact_window ? summaryRow('Horario preferido', contactLabel(result.contact_window)) : ''}
+        ${summaryRow('Profesional', result.provider_name || 'Por asignar')}
+        ${result.initial_total != null ? summaryRow('Precio inicial', usd(result.initial_total)) : ''}
+        ${result.pending_extras?.length ? summaryRow('Extras por aprobar', result.pending_extras.map(extra => usd(extra.amount)).join(', ')) : ''}
+        ${result.approved_extras > 0 ? summaryRow('Extras aprobados', usd(result.approved_extras)) : ''}
+        ${summaryRow('Total', result.price_pending ? 'Por confirmar' : usd(result.total_amount))}
         ${result.updated_at ? summaryRow('Última actualización', fdate(result.updated_at)) : ''}
       </dl>
+      ${avatar ? `<img src="${esc(avatar)}" alt="Profesional asignado" width="72" height="72" referrerpolicy="no-referrer">` : ''}
       ${result.timeline?.length ? `<h3>Línea de tiempo</h3>${marketTimeline(result.timeline)}` : ''}
       ${support ? `<a class="btn secondary" href="${esc(support)}" target="_blank" rel="noopener noreferrer">${ico('chat')} Consultar por WhatsApp</a>` : ''}`;
     if (!['completado','calificado','cancelado','expirado','rechazado'].includes(result.flow_status || result.status)) {
@@ -838,6 +864,7 @@ async function signOut() {
 
 function resetServiceFields() {
   draft.details = {};
+  draft.photo = null;
   draft.scheduledAt = '';
   draft.date = '';
   draft.slots = [];
@@ -858,12 +885,63 @@ function saveDetails(form) {
   const notes = String(data.get('notes') ?? '').trim();
   if (notes) details.notes = notes;
   draft.details = details;
-  const photo=data.get('photo');
-  if (photo?.size) draft.photo=photo;
+}
+
+async function preparePhoto(file) {
+  if (file.size > 12 * 1024 * 1024 || !['image/jpeg','image/png','image/webp'].includes(file.type)) {
+    throw new Error('Elige una foto JPEG, PNG o WebP de hasta 12 MB.');
+  }
+  const image = await createImageBitmap(file);
+  try {
+    const canvas = document.createElement('canvas');
+    const scale = Math.min(1, 1024 / Math.max(image.width, image.height));
+    canvas.width = Math.max(1, Math.round(image.width * scale));
+    canvas.height = Math.max(1, Math.round(image.height * scale));
+    const context = canvas.getContext('2d', { alpha: false });
+    context.fillStyle = '#fff';
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+    for (const quality of [0.78, 0.58, 0.38]) {
+      const jpeg = canvas.toDataURL('image/jpeg', quality);
+      if (jpeg.startsWith('data:image/jpeg;base64,') && jpeg.length - 23 <= 349528) {
+        return { name: file.name, base64: jpeg.slice(23) };
+      }
+    }
+    throw new Error('La foto sigue siendo muy pesada. Elige una imagen más pequeña.');
+  } finally {
+    image.close();
+  }
+}
+
+async function advanceDetails(form) {
+  const current = draft;
+  saveDetails(form);
+  const file = new FormData(form).get('photo');
+  const submit = form.querySelector('button[type="submit"]');
+  const notice = $('#photo-error');
+  submit.disabled = true;
+  try {
+    if (file?.size) {
+      const photo = await preparePhoto(file);
+      if (draft !== current || !form.isConnected) return;
+      current.photo = photo;
+    }
+    if (current.mode === 'cotizacion' && (!current.photo || (current.details.notes?.length ?? 0) < 10)) {
+      throw new Error('Describe el trabajo con al menos 10 caracteres y adjunta una foto.');
+    }
+    current.step = 2;
+    renderStep();
+  } catch (error) {
+    if (!form.isConnected) return;
+    notice.textContent = error instanceof DOMException ? 'No pudimos abrir esa foto. Elige otra imagen.' : error.message;
+    notice.hidden = false;
+  } finally {
+    submit.disabled = false;
+  }
 }
 
 function back() {
-  if (draft.busy && draft.quote) return;
+  if (draft.submitting || (draft.busy && draft.quote)) return;
   if (!draft.step) return showHome();
   const form = $('#request-form');
   if (draft.step === 1 && form) saveDetails(form);
@@ -880,7 +958,7 @@ document.addEventListener('click', event => {
   const action = control.dataset.action;
   if (action === 'home-section' && (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)) return;
   event.preventDefault();
-  if (draft?.busy && draft.quote && view === 'request') return;
+  if (view === 'request' && (draft?.submitting || (draft?.busy && draft.quote))) return;
   switch (action) {
     case 'home': showHome(); break;
     case 'home-section': openHomeSection(control.hash); break;
@@ -890,6 +968,12 @@ document.addEventListener('click', event => {
     case 'emergency': begin('emergencia'); break;
     case 'pilot-category': showPilotCategory(control.dataset.id); break;
     case 'search-suggestion': searchCatalog(control.dataset.query); break;
+    case 'remove-photo': {
+      saveDetails($('#request-form'));
+      draft.photo = null;
+      renderStep({ focus: false });
+      break;
+    }
     case 'category': showCategory(control.dataset.id); break;
     case 'request-service': {
       const service = services.find(item => item.id === control.dataset.id);
@@ -972,7 +1056,12 @@ customerApp.addEventListener('submit', event => {
   const kind = event.target.dataset.form;
   if (!kind) return;
   event.preventDefault();
-  if (kind === 'track') {
+  if (kind === 'offline-request') {
+    const data = new FormData(event.target);
+    const title = modes[event.target.dataset.mode] ?? 'Solicitar servicio';
+    const message = [title, data.get('problem'), data.get('sector'), data.get('when')].join(' · ');
+    $('#offline-help').innerHTML = helpLink(message);
+  } else if (kind === 'track') {
     const data = new FormData(event.target);
     clearTimeout(tracking?.timer);
     tracking={ref:String(data.get('ref')).trim(),token:String(data.get('token')).trim()};
@@ -987,12 +1076,9 @@ customerApp.addEventListener('submit', event => {
     draft.step = 1;
     renderStep();
   } else if (kind === 'details') {
-    saveDetails(event.target);
-    draft.step = 2;
-    renderStep();
+    advanceDetails(event.target);
   } else if (kind === 'location') {
     saveLocation(event.target);
-    if (draft.mode !== 'emergencia' && !customerProfile) return showAuth(true);
     if (draft.mode === 'agendado' && !draft.scheduledAt) return;
     if (draft.address.length < 3 || draft.name.length < 2 || !wa(draft.phone)) {
       draft.error = 'Revisa la dirección, el nombre y el número de contacto.';
@@ -1001,7 +1087,8 @@ customerApp.addEventListener('submit', event => {
     }
     draft.step = 3;
     draft.quote = null;
-    loadQuote();
+    if (draft.mode === 'cotizacion') renderStep();
+    else loadQuote();
   }
 });
 

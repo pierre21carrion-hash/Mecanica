@@ -105,6 +105,24 @@ test('el selector de cuentas de demostración solo admite Supabase local',()=>{
   assert.equal(readSettings({...env,SUPABASE_URL:'http://127.0.0.1:54321',A_PUNTO_DEMO:'1'}).DEMO,true);
 });
 
+test('envía contacto y foto a la operación transaccional sin sesión de usuario', async () => {
+  const order = { ...payload, request_mode:'cotizacion', zone_id:'carolina' };
+  const response = await handleOrders(request(JSON.stringify({
+    ...order, contact_window:'tarde', photo_base64:'/9j/4P/Z',
+  })), { env, fetcher:async (url, options) => {
+    assert.match(url, /\/rpc\/market_submit_intake$/);
+    assert.equal(options.headers.Authorization, undefined);
+    assert.deepEqual(JSON.parse(options.body), {
+      p_payload:order, p_contact_window:'tarde', p_image_base64:'/9j/4P/Z',
+    });
+    return Response.json({ ref:'QT-TEST', photo_attached:true });
+  } });
+  assert.equal(response.status, 201);
+  assert.equal((await handleOrders(request(JSON.stringify({
+    ...order, contact_window:'tarde', photo_base64:'A'.repeat(349529),
+  })), { env, fetcher:neverFetch })).status, 400);
+});
+
 test('el SQL acumulado coincide con el orden de migraciones',()=>{
   execFileSync(process.execPath,['scripts/sync-sql.mjs','--check'],{cwd:new URL('../',import.meta.url),stdio:'pipe'});
 });

@@ -398,9 +398,23 @@
     </article>
     <article class="panel"><h3>Estado de cobro (interno/manual)</h3>${moneyBreakdown(order, { operations: true })}
       <p class="note">${esc(paymentLabel(order.payment_status))}</p></article>
+    <article class="panel"><h3>Datos de la solicitud</h3><div id="ops-intake" aria-live="polite">Cargando datos…</div></article>
     <article class="panel"><h3>Línea de tiempo</h3><div id="ops-audit" aria-live="polite">Cargando actividad…</div></article>
     <article class="panel"><h3>Gestionar pedido</h3>${orderForm(order)}</article>`;
     bindOrderForm(order);
+    const intakePanel = $('#ops-intake');
+    rpc('market_staff_intake', { p_order_id: order.id }).then(intake => {
+      if (!intakePanel.isConnected) return;
+      const hours = { manana:'Por la mañana', tarde:'Por la tarde', flexible:'Cualquier horario' };
+      intakePanel.textContent = hours[intake?.contact_window] ?? 'Sin horario preferido registrado.';
+      if (intake?.photo && /^[A-Za-z0-9+/]+={0,2}$/.test(intake.photo)) {
+        const photo = document.createElement('img');
+        photo.className = 'market-portfolio-image';
+        photo.alt = 'Foto adjunta por el cliente';
+        photo.src = `data:image/jpeg;base64,${intake.photo}`;
+        intakePanel.append(photo);
+      }
+    }).catch(() => { intakePanel.textContent = 'Por ahora no se pudieron consultar los datos de la solicitud.'; });
     const audit=$('#ops-audit');
     rpc('market_audit_order',{p_order_id:order.id})
       .then(rows=>{audit.innerHTML=marketTimeline(rows);}).catch(error=>{audit.textContent=error.message;});
