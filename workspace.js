@@ -1,7 +1,7 @@
 'use strict';
 
 const workspace = $('#workspace');
-const model = { person:null, provider:null, orders:[], entries:[], zones:[], categories:[], open:[], active:'', tab:'', notice:'' };
+const model = { person:null, provider:null, orders:[], entries:[], zones:[], categories:[], active:'', tab:'', notice:'' };
 let working = false;
 let refreshing = false;
 const workspaceUrl = new URLSearchParams(location.search);
@@ -29,14 +29,13 @@ async function loadWorkspace() {
   if (refreshing) return;
   refreshing = true;
   try {
-    const [orders, entries, open, rates, rating] = await Promise.all([
+    const [orders, entries, rates, rating] = await Promise.all([
       marketRows(ordersQuery()),
       marketRows(sb.from('market_activity').select('*').order('created_at',{ascending:false}).limit(400)),
-      model.provider ? rpc('market_opportunities',{}) : [],
       model.provider ? marketRows(sb.from('provider_service_rates').select('service_id,amount').eq('provider_id',model.provider.id)) : [],
       rpc('market_my_rating',{}),
     ]);
-    Object.assign(model,{orders,entries,open,rates,rating});
+    Object.assign(model,{orders,entries,rates,rating});
     renderWorkspace();
   } catch (error) {
     model.notice = error.message;
@@ -94,8 +93,10 @@ function orderDetail(order) {
       entry.state==='pendiente' && !order.provider_id && new Date(entry.expires_at)>new Date() ? entryAction('elegir_propuesta',entry,'Elegir propuesta') : '', 'Aún no tienes propuestas.')}</section>` : ''}
     ${order.provider_id ? `<section><h3>Chat del pedido</h3>${activityList(byKind('mensaje').reverse())}
       ${workspaceForm('mensaje',order.id,marketField('Mensaje',marketInput('detail','required maxlength="1500"')),'Enviar')}</section>` : ''}
-    <section><h3>Extras y materiales</h3>${activityList(byKind('extra'),entry => client && entry.state==='pendiente' ?
-      entryAction('resolver_extra',entry,'Aprobar',{state:'aceptado'})+entryAction('resolver_extra',entry,'Rechazar',{state:'rechazado'}) : '')}</section>
+    <section><h3>Extras y materiales</h3>${activityList(byKind('extra'),entry =>
+      (entry.data?.has_photo ? `<button type="button" class="btn ghost" data-extra-photo="${esc(entry.id)}">Ver foto del extra</button><div></div>` : '') +
+      (client && entry.state==='pendiente' ? entryAction('resolver_extra',entry,'Aprobar',{state:'aceptado'})+
+        entryAction('resolver_extra',entry,'Rechazar',{state:'rechazado'}) : ''))}</section>
     ${order.request_mode==='proyecto' ? `<section><h3>Hitos y progreso</h3>${activityList(byKind('hito'))}</section>` : ''}
     <section><h3>Fotos</h3>${activityList(byKind('foto'),entry => `<button type="button" class="btn ghost" data-file="${esc(entry.data?.path)}">Ver foto</button>`)}
       ${workspaceForm('foto',order.id,mediaInput('Adjunta una foto del pedido',true),'Adjuntar')}</section>
@@ -204,10 +205,16 @@ workspace.addEventListener('submit',async event => {
   try {
     const payload=fieldValues(data);
     if (typeof prepareProviderForm==='function') prepareProviderForm(action,data,payload);
-    if (data.get('file')?.size) payload.data.path=form.dataset.uploaded || (form.dataset.uploaded=await uploadMarketMedia(
+    if (action!=='extra' && data.get('file')?.size) payload.data.path=form.dataset.uploaded || (form.dataset.uploaded=await uploadMarketMedia(
       data.get('file'),model.person.id,key,action==='documento' ? 'documento' : 'imagen'));
     const requestId=form.dataset.requestId ||= crypto.randomUUID();
-    if (action==='tarifa') await rpc('market_set_rate',{p_service_id:payload.data.service_id,p_amount:payload.amount});
+    if (action==='extra') {
+      const file=data.get('file');
+      if (!file?.size) throw appError('photo_required');
+      const photo=await preparePhoto(file);
+      await rpc('market_propose_photo_extra',{ p_order_id:key,p_request_id:requestId,p_title:payload.title,
+        p_detail:payload.detail,p_amount:payload.amount,p_photo:photo.base64 });
+    } else if (action==='tarifa') await rpc('market_set_rate',{p_service_id:payload.data.service_id,p_amount:payload.amount});
     else if (action==='reservar_recurrencia') await rpc('market_recurrence',{p_template:payload.entry_id,p_slot:payload.start,p_request_id:requestId});
     else await marketAction(action,key,payload,requestId);
     model.notice='Cambios guardados.';
@@ -228,6 +235,14 @@ workspace.addEventListener('click', async event => {
     event.preventDefault();
     const order=model.orders.find(order=>order.id===button.dataset.repeat);
     if (order) location.href=`./?servicio=${encodeURIComponent(order.service)}`;
+  }
+  if (button.dataset.extraPhoto) {
+    button.disabled=true;
+    try {
+      const image=await extraPhoto(button.dataset.extraPhoto);
+      if (button.isConnected) button.nextElementSibling.replaceChildren(image);
+    } catch { if ($('#workspace-note')) $('#workspace-note').textContent='No pudimos abrir la foto del extra.'; }
+    finally { button.disabled=false; }
   }
   if (button.dataset.file) {
     const { data,error }=await sb.storage.from('market-media').createSignedUrl(button.dataset.file,60);

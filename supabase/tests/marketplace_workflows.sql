@@ -32,14 +32,26 @@ do $$ declare result jsonb; order_key uuid; begin
 end $$;
 
 select set_config('request.jwt.claim.sub','a0000000-0000-4000-8000-000000000002',true);
-do $$ declare result jsonb; req uuid:=gen_random_uuid(); order_key uuid:=current_setting('test.order')::uuid; begin
-  if not exists(select 1 from jsonb_array_elements(public.market_opportunities()) item where item->>'id'=order_key::text) then raise exception 'matching'; end if;
-  result:=public.market_action('cotizar',order_key,'{"amount":35,"detail":"Incluye inspección de presión"}',req);
-  if result is distinct from public.market_action('cotizar',order_key,'{"amount":35,"detail":"Incluye inspección de presión"}',req)
-    then raise exception 'idempotency'; end if;
-  perform set_config('test.quote',result->>'id',true);
+do $$ declare order_key uuid:=current_setting('test.order')::uuid; begin
+  if public.market_opportunities() <> '[]'::jsonb or exists(select from public.orders where id=order_key) then
+    raise exception 'unassigned quote exposed';
+  end if;
+  begin
+    perform public.market_action('cotizar',order_key,'{"amount":35,"detail":"Incluye inspección de presión"}',gen_random_uuid());
+    raise exception 'unassigned quote accepted';
+  exception when insufficient_privilege then null; end;
 end $$;
 
+-- A proposal recorded before the change remains actionable by its owner.
+reset role;
+with legacy as (
+  insert into public.market_activity(kind,owner_id,recipient_id,order_id,provider_id,state,title,detail,amount,expires_at)
+    values ('propuesta','a0000000-0000-4000-8000-000000000002','a0000000-0000-4000-8000-000000000001',
+      current_setting('test.order')::uuid,'b0000000-0000-4000-8000-000000000002','pendiente','Propuesta anterior de prueba',
+      'Incluye inspección de presión',35,now()+interval '1 hour') returning id
+) select set_config('test.quote',id::text,true) from legacy;
+update public.orders set flow_status='propuestas_recibidas' where id=current_setting('test.order')::uuid;
+set local role authenticated;
 select set_config('request.jwt.claim.sub','a0000000-0000-4000-8000-000000000004',true);
 do $$ begin
   if exists(select 1 from public.market_activity where order_id=current_setting('test.order')::uuid) then raise exception 'activity exposed'; end if;

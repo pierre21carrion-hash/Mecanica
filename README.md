@@ -177,6 +177,14 @@ Ejecuta `psql -X -v ON_ERROR_STOP=1 '<URL de PostgreSQL local>' -f supabase/test
 
 Para retroceder el frontend, conserva la tabla de postulaciones. Si retiras el formulario, deshabilita la ejecución del RPC de envío con una migración posterior aprobada. Conserva los registros y el historial de revisión.
 
+### Cotizaciones gestionadas y extras de invitado
+
+Aplica `20261214205023_managed_quotes_guest_extras.sql` después de pedidos de invitado y postulaciones. El equipo de operaciones recibe las cotizaciones sin asignar. Los profesionales solo consultan sus trabajos y las ofertas de urgencia dirigidas. Los clientes conservan acceso a sus propuestas anteriores.
+
+Para un trabajo en progreso, el profesional asignado adjunta una foto JPEG reducida, el motivo y el precio del extra. El cliente invitado abre la foto desde Seguimiento y aprueba o rechaza con su referencia y clave. La base valida pedido y precio, registra la decisión y añade el importe una sola vez. Prueba el flujo con `supabase/tests/guest_extras.sql` y la prueba de navegador contra PostgreSQL local.
+
+Antes de promover en Vercel, verifica el historial real del Supabase del proyecto, aplica solo las migraciones faltantes y prueba en una vista previa. Confirma que `PILOT_SERVICE_IDS` y `SUPPORT_WHATSAPP` estén configurados. Para revertir la web usa el despliegue anterior. Conserva la tabla de fotos, los pedidos y las decisiones ya registradas.
+
 Regenera el archivo acumulado con `npm run sql:sync` al añadir una migración.
 
 ## Antes de producción

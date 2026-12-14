@@ -68,6 +68,32 @@ const sb = CONFIG.URL && CONFIG.KEY && window.supabase
   : null;
 const ready = Promise.resolve(sb);
 
+async function preparePhoto(file) {
+  if (file.size > 12 * 1024 * 1024 || !['image/jpeg','image/png','image/webp'].includes(file.type)) {
+    throw new Error('Elige una foto JPEG, PNG o WebP de hasta 12 MB.');
+  }
+  const image = await createImageBitmap(file);
+  try {
+    const canvas = document.createElement('canvas');
+    const scale = Math.min(1, 1024 / Math.max(image.width, image.height));
+    canvas.width = Math.max(1, Math.round(image.width * scale));
+    canvas.height = Math.max(1, Math.round(image.height * scale));
+    const context = canvas.getContext('2d', { alpha: false });
+    context.fillStyle = '#fff';
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+    for (const quality of [0.78, 0.58, 0.38]) {
+      const jpeg = canvas.toDataURL('image/jpeg', quality);
+      if (jpeg.startsWith('data:image/jpeg;base64,') && jpeg.length - 23 <= 349528) {
+        return { name: file.name, base64: jpeg.slice(23) };
+      }
+    }
+    throw new Error('La foto sigue siendo muy pesada. Elige una imagen más pequeña.');
+  } finally {
+    image.close();
+  }
+}
+
 const ERRORS = {
   validation_failed: 'Revisa los datos de la solicitud e inténtalo de nuevo.',
   invalid_contact: 'Ingresa un nombre y un número de teléfono válidos.',
@@ -99,6 +125,19 @@ async function rpc(name, args) {
   const { data, error } = await sb.rpc(name, args);
   if (error) throw appError(error.message);
   return data;
+}
+
+async function extraPhoto(id, access = {}) {
+  const value = await rpc('market_read_extra_photo',{p_extra_id:id,...access});
+  if (typeof value !== 'string' || value.length > 349528 || !/^[A-Za-z0-9+/]+={0,2}$/.test(value)) {
+    throw appError('access_denied');
+  }
+  const img = new Image();
+  img.className = 'market-portfolio-image';
+  img.alt = 'Foto del extra propuesto';
+  img.src = `data:image/jpeg;base64,${value}`;
+  await img.decode();
+  return img;
 }
 
 async function createOrder(payload) {

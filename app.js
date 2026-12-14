@@ -352,7 +352,7 @@ function serviceForm() {
         ${Object.entries(modes).map(([value, label]) => `
           <label><input type="radio" name="mode" value="${value}" ${draft.mode === value ? 'checked' : ''}>${esc(label)}</label>`).join('')}
       </fieldset>
-      ${draft.mode === 'cotizacion' ? '<p class="note">Pide una cotización. A Punto puede preparar hasta tres propuestas cuando aplique.</p>' : ''}
+      ${draft.mode === 'cotizacion' ? '<p class="note">Envía una foto y una descripción. El equipo de A Punto revisará la solicitud y coordinará la cotización contigo.</p>' : ''}
       ${available.length ? '' : '<p class="notice">Esta modalidad todavía no tiene servicios disponibles.</p>' + helpLink(modes[draft.mode])}
       <label class="field"><span>Oficio</span><select name="category" required>
         ${serviceOptions(available, draft.categoryId, 'Selecciona un oficio')}
@@ -708,6 +708,66 @@ function showTracking(ref = '', token = '') {
   if (ref && token) loadTracking(ref, token);
 }
 
+function guestExtraForms(extras) {
+  if (!extras?.length) return '';
+  return `<section><h3>Extras por aprobar</h3>
+    <p class="note">El total solo cambia cuando apruebas un extra.</p>
+    ${extras.map(extra => `<article class="panel customer-view">
+      <h4>${esc(extra.title || 'Extra propuesto')}</h4><p>${esc(extra.detail)}</p>
+      <p><strong>${esc(usd(extra.amount))}</strong></p>
+      ${extra.has_photo ? `<form data-form="guest-extra" data-extra-id="${esc(extra.id)}" data-amount="${esc(extra.amount)}">
+        <button type="button" class="btn secondary" data-action="guest-extra-photo">Ver foto del extra</button>
+        <div data-extra-image></div>
+        <fieldset class="actions" disabled>
+          <legend class="note">Revisa la foto antes de decidir</legend>
+          <button class="btn primary" type="submit" value="aceptado">Aprobar ${esc(usd(extra.amount))}</button>
+          <button class="btn secondary" type="submit" value="rechazado">Rechazar extra</button>
+        </fieldset>
+        <p class="note" data-extra-status role="status"></p>
+      </form>` : '<p class="note">Pide a A Punto la foto de este extra para poder decidir.</p>'}
+    </article>`).join('')}</section>`;
+}
+
+async function showGuestExtraPhoto(control) {
+  const form = control.closest('form[data-form="guest-extra"]');
+  if (!form || view !== 'track') return;
+  const current = tracking;
+  const status = form.querySelector('[data-extra-status]');
+  control.disabled = true;
+  status.textContent = 'Abriendo la foto…';
+  try {
+    const image = await extraPhoto(form.dataset.extraId,{p_ref:current.ref,p_token:current.token});
+    if (tracking !== current || !form.isConnected) return;
+    form.querySelector('[data-extra-image]').replaceChildren(image);
+    form.querySelector('fieldset').disabled = false;
+    status.textContent = 'Foto disponible.';
+  } catch { status.textContent = 'No pudimos abrir la foto. Vuelve a intentarlo o contacta a A Punto.'; }
+  finally { control.disabled = false; }
+}
+
+async function decideGuestExtra(form, decision) {
+  if (view !== 'track' || tracking.deciding || !['aceptado','rechazado'].includes(decision)) return;
+  const fieldset = form.querySelector('fieldset');
+  if (fieldset.disabled) return;
+  const current = tracking;
+  const status = form.querySelector('[data-extra-status]');
+  current.deciding = true;
+  fieldset.disabled = true;
+  try {
+    await rpc('market_resolve_guest_extra',{
+      p_ref:current.ref,p_token:current.token,p_extra_id:form.dataset.extraId,
+      p_amount:Number(form.dataset.amount),p_decision:decision,
+    });
+    if (tracking !== current || view !== 'track') return;
+    current.extraNotice = decision === 'aceptado' ? 'Extra aprobado.' : 'Extra rechazado. El total no cambió.';
+    await loadTracking(current.ref,current.token);
+  } catch (error) {
+    status.textContent = error.code === 'quote_changed' || error.code === 'order_changed'
+      ? 'El extra cambió. Consulta el pedido de nuevo antes de decidir.' : 'No pudimos guardar la decisión. Puedes reintentar.';
+    fieldset.disabled = ['quote_changed','order_changed'].includes(error.code);
+  } finally { current.deciding = false; }
+}
+
 async function loadTracking(ref, token, quiet = false) {
   const current = tracking;
   clearTimeout(current.timer);
@@ -736,15 +796,16 @@ async function loadTracking(ref, token, quiet = false) {
         ${result.contact_window ? summaryRow('Horario preferido', contactLabel(result.contact_window)) : ''}
         ${summaryRow('Profesional', result.provider_name || 'Por asignar')}
         ${result.initial_total != null ? summaryRow('Precio inicial', usd(result.initial_total)) : ''}
-        ${result.pending_extras?.length ? summaryRow('Extras por aprobar', result.pending_extras.map(extra => usd(extra.amount)).join(', ')) : ''}
         ${result.approved_extras > 0 ? summaryRow('Extras aprobados', usd(result.approved_extras)) : ''}
         ${summaryRow('Total', result.price_pending ? 'Por confirmar' : usd(result.total_amount))}
         ${result.updated_at ? summaryRow('Última actualización', fdate(result.updated_at)) : ''}
       </dl>
+      ${current.extraNotice ? `<p role="status" class="notice">${esc(current.extraNotice)}</p>` : ''}
+      ${guestExtraForms(result.pending_extras)}
       ${avatar ? `<img src="${esc(avatar)}" alt="Profesional asignado" width="72" height="72" referrerpolicy="no-referrer">` : ''}
       ${result.timeline?.length ? `<h3>Línea de tiempo</h3>${marketTimeline(result.timeline)}` : ''}
       ${support ? `<a class="btn secondary" href="${esc(support)}" target="_blank" rel="noopener noreferrer">${ico('chat')} Consultar por WhatsApp</a>` : ''}`;
-    if (!['completado','calificado','cancelado','expirado','rechazado'].includes(result.flow_status || result.status)) {
+    if (!result.pending_extras?.length && !['completado','calificado','cancelado','expirado','rechazado'].includes(result.flow_status || result.status)) {
       current.timer=setTimeout(()=>{
         if (view==='track' && tracking===current) loadTracking(ref,token,true);
       },20000);
@@ -888,32 +949,6 @@ function saveDetails(form) {
   draft.details = details;
 }
 
-async function preparePhoto(file) {
-  if (file.size > 12 * 1024 * 1024 || !['image/jpeg','image/png','image/webp'].includes(file.type)) {
-    throw new Error('Elige una foto JPEG, PNG o WebP de hasta 12 MB.');
-  }
-  const image = await createImageBitmap(file);
-  try {
-    const canvas = document.createElement('canvas');
-    const scale = Math.min(1, 1024 / Math.max(image.width, image.height));
-    canvas.width = Math.max(1, Math.round(image.width * scale));
-    canvas.height = Math.max(1, Math.round(image.height * scale));
-    const context = canvas.getContext('2d', { alpha: false });
-    context.fillStyle = '#fff';
-    context.fillRect(0, 0, canvas.width, canvas.height);
-    context.drawImage(image, 0, 0, canvas.width, canvas.height);
-    for (const quality of [0.78, 0.58, 0.38]) {
-      const jpeg = canvas.toDataURL('image/jpeg', quality);
-      if (jpeg.startsWith('data:image/jpeg;base64,') && jpeg.length - 23 <= 349528) {
-        return { name: file.name, base64: jpeg.slice(23) };
-      }
-    }
-    throw new Error('La foto sigue siendo muy pesada. Elige una imagen más pequeña.');
-  } finally {
-    image.close();
-  }
-}
-
 async function advanceDetails(form) {
   const current = draft;
   saveDetails(form);
@@ -969,6 +1004,7 @@ document.addEventListener('click', event => {
     case 'emergency': begin('emergencia'); break;
     case 'pilot-category': showPilotCategory(control.dataset.id); break;
     case 'search-suggestion': searchCatalog(control.dataset.query); break;
+    case 'guest-extra-photo': showGuestExtraPhoto(control); break;
     case 'remove-photo': {
       saveDetails($('#request-form'));
       draft.photo = null;
@@ -1057,7 +1093,9 @@ customerApp.addEventListener('submit', event => {
   const kind = event.target.dataset.form;
   if (!kind) return;
   event.preventDefault();
-  if (kind === 'offline-request') {
+  if (kind === 'guest-extra') {
+    decideGuestExtra(event.target,event.submitter?.value);
+  } else if (kind === 'offline-request') {
     const data = new FormData(event.target);
     const title = modes[event.target.dataset.mode] ?? 'Solicitar servicio';
     const message = [title, data.get('problem'), data.get('sector'), data.get('when')].join(' · ');

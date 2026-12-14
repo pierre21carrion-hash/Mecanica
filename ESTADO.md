@@ -1,5 +1,11 @@
 # Estado del piloto A Punto
 
+## Correcciones posteriores a la Fase 5
+
+- La bandeja de profesionales muestra trabajos asignados y ofertas de urgencia dirigidas a la cuenta. Se cerró el listado general de cotizaciones y la acción de ofertar desde él. Las propuestas históricas siguen disponibles para su titular.
+- Un profesional asignado puede proponer un extra con foto, motivo y precio mientras el trabajo está en progreso. El invitado abre la foto y toma la decisión con su referencia y clave privada. El total solo cambia con la aceptación y los reintentos no duplican el extra.
+- La base local aprobó [las pruebas de aislamiento y decisión](supabase/tests/guest_extras.sql). Producción sigue en el despliegue anterior. El Supabase conectado es A Punto · Demostración y no registra las migraciones de pedidos de invitado ni de postulaciones. En Vercel aún no están configurados `PILOT_SERVICE_IDS` ni `SUPPORT_WHATSAPP`. Activar esta rama con esa configuración dejaría la contratación sin servicios habilitados.
+
 ## Fase 5 — resultado del 14 de diciembre de 2026
 
 **Veredicto: no listo para una prueba con clientes reales.** La revisión local cubrió los 14 criterios. Trece pasaron dentro del alcance local. El criterio 10 quedó parcial. El despliegue de prueba y los datos operativos siguen sin comprobarse.
@@ -15,7 +21,7 @@
 | 7 | Seguimiento con clave correcta e incorrecta | Pasó en Edge y PostgreSQL. Una clave de otro pedido y una clave aleatoria no devolvieron datos. |
 | 8 | Postulación queda pendiente | Pasó. Se recorrió el formulario en Edge con respuestas simuladas y se verificaron por separado el registro, la deduplicación y el estado pendiente en PostgreSQL. |
 | 9 | Un cliente no lee pedidos ajenos | Pasó bajo los roles reales de PostgreSQL. |
-| 10 | Profesional no ve trabajos sin asignar | Parcial. Los pedidos privados, direcciones y datos completos están restringidos por asignación. La bandeja heredada de oportunidades permite ver fichas resumidas de solicitudes de cotización elegibles antes de su asignación. |
+| 10 | Profesional no ve trabajos sin asignar | Parcial al cerrar la Fase 5. La corrección posterior pasó localmente y conserva solo las ofertas de emergencia dirigidas. |
 | 11 | Extras pendientes o rechazados quedan fuera del total | Pasó en PostgreSQL. El pedido mantuvo USD 22,50 con el extra pendiente y rechazado. Subió a USD 32,50 tras aceptar un extra de prueba de USD 10,00. |
 | 12 | 404 en español con salidas a inicio y WhatsApp | Pasó localmente con estado HTTP 404 y número de prueba. En Vercel y con número oficial, no comprobado. |
 | 13 | Vista móvil sin desbordamiento y menú navegable | Pasó en Edge a 360 y 390 px, con navegación, preguntas frecuentes y flujos principales. iPhone y Android físicos no comprobados. |
@@ -26,8 +32,6 @@ La compilación no activó una vista previa. Las pruebas SQL usaron PostgreSQL 1
 ### Bloqueos antes de abrir el piloto
 
 - Confirmar WhatsApp oficial, servicios autorizados, precios, profesionales, cobertura y horarios. Publicar el responsable y las condiciones aprobadas de garantía, cancelación, reclamos, privacidad y términos. Completar [confianza.json](confianza.json) y la [configuración de Preview](README.md).
-- Cerrar el acceso a oportunidades de cotización previas a la asignación según el criterio 10. Mantener separados los avisos dirigidos a un profesional y la consulta de pedidos privados.
-- Completar la aprobación de extras con foto y precio para el cliente invitado. La regla del total se probó con el flujo de cliente autenticado. Para pedidos sin cuenta, el seguimiento permite consultar importes, pero aún no ofrece aprobar o rechazar el extra desde el enlace privado.
 - Probar correo, recuperación, 404 y WhatsApp oficial en una vista previa autorizada y repetir el recorrido desde un teléfono real.
 
 La cola de operaciones, el enlace de WhatsApp, la clasificación por palabras clave y el historial de actividad ya tienen soporte en el código. El envío automático de mensajes, recordatorios y solicitudes de reseña queda pendiente de integración y verificación.

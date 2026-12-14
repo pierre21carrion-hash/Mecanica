@@ -14,7 +14,12 @@ if (localPg && !['127.0.0.1','localhost','::1'].includes(process.env.PGHOST)) {
   throw new Error('APUNTO_BROWSER_PG requiere un PostgreSQL local desechable.');
 }
 const encode=value=>`convert_from(decode('${Buffer.from(String(value)).toString('hex')}','hex'),'UTF8')`;
-const psql=async statement=>JSON.parse((await run('psql',['-XqAt','-v','ON_ERROR_STOP=1','-c',`set role anon; ${statement}`])).stdout.trim());
+const psql=async (statement,role='anon',subject=null)=>{
+  assert.ok(['anon','authenticated','postgres'].includes(role));
+  if (subject) assert.match(subject,/^[a-f0-9-]{36}$/);
+  const settings=subject ? `set request.jwt.claim.sub = '${subject}';` : '';
+  return JSON.parse((await run('psql',['-XqAt','-v','ON_ERROR_STOP=1','-c',`set role ${role}; ${settings} ${statement}`])).stdout.trim());
+};
 if (localPg) {
   const services = await psql('select jsonb_agg(s) from (select id,name,description,category_id from public.services where active) s');
   const categories = await psql('select jsonb_agg(c) from (select id,name from public.categories where active) c');
@@ -43,6 +48,7 @@ const booked={...service,id:'plo_instalacion',name:'Instalación de grifería',m
 const estimate={...booked,id:'limpieza-3',category_id:'limpieza',name:'Limpieza posterior a mudanza',request_modes:['cotizacion']};
 const appointment=new Date(Date.now()+3*86400000).toISOString().slice(0,10);
 const submitted = new Map();
+const guestExtras = new Map();
 const applications = [];
 const authCalls = [];
 const applicationKey = '14000000-0000-4000-8000-000000000001';
@@ -128,10 +134,31 @@ async function open(role,width,path) {
     }
     if (endpoint==='market_track_order') {
       const saved=submitted.get(payload.p_ref);
+      const extra=guestExtras.get(payload.p_ref);
       data[endpoint]=saved?.result.tracking_token===payload.p_token ? {
         ref:payload.p_ref,service_name:[service,booked,estimate].find(item=>item.id===saved.input.service_id).name,
-        status:'nuevo',total_amount:38,price_pending:saved.input.request_mode==='cotizacion',timeline:[],
+        status:'nuevo',total_amount:extra?.state==='aceptado' ? 46 : 38,price_pending:saved.input.request_mode==='cotizacion',timeline:[],
+        pending_extras:extra?.state==='pendiente' ? [{id:extra.id,title:'Válvula de prueba',detail:'Material requerido de prueba',amount:8,has_photo:true}] : [],
       } : null;
+    }
+    if (['market_read_extra_photo','market_resolve_guest_extra'].includes(endpoint)) {
+      const extra=guestExtras.get(payload.p_ref);
+      const saved=submitted.get(payload.p_ref);
+      assert.equal(extra?.id,payload.p_extra_id);
+      if (localPg) {
+        const args=[encode(payload.p_ref),`${encode(payload.p_token)}::uuid`,`${encode(payload.p_extra_id)}::uuid`];
+        data[endpoint]=endpoint==='market_read_extra_photo'
+          ? await psql(`select to_json(public.market_read_extra_photo(${args[2]},${args[0]},${args[1]}))`)
+          : await psql(`select public.market_resolve_guest_extra(${args.join(',')},${Number(payload.p_amount)},${encode(payload.p_decision)})`);
+      } else {
+        assert.equal(saved?.result.tracking_token,payload.p_token);
+        if (endpoint==='market_read_extra_photo') data[endpoint]=extra.image;
+        else {
+          assert.equal(payload.p_amount,8);
+          extra.state=payload.p_decision;
+          data[endpoint]={state:extra.state,total_amount:extra.state==='aceptado' ? 46 : 38};
+        }
+      }
     }
     if (localPg && endpoint==='market_price_preview') data[endpoint]=await psql(`select market_price_preview(${encode(payload.p_service_id)})`);
     if (localPg && endpoint==='market_track_order') data[endpoint]=await psql(`select coalesce(market_track_order(${encode(payload.p_ref)},${encode(payload.p_token)}::uuid),'null'::jsonb)`);
@@ -172,9 +199,36 @@ try {
   await guest.getByText('Total al cliente').waitFor();
   await guest.getByRole('button',{name:'Solicitar asistencia',exact:true}).click();
   await guest.getByRole('heading',{name:'Recibimos tu solicitud'}).waitFor();
+  const guestRef=await guest.locator('.customer-ref strong').innerText();
   await guest.getByRole('button',{name:'Ver seguimiento'}).click();
   await guest.getByRole('heading',{name:service.name,exact:true}).waitFor();
   assert.equal(await guest.getByText('Dirección privada de prueba').count(),0);
+  const image=await guest.evaluate(()=>{
+    const canvas=document.createElement('canvas');
+    const ctx=canvas.getContext('2d');ctx.fillStyle='#133040';ctx.fillRect(0,0,canvas.width,canvas.height);
+    return canvas.toDataURL('image/jpeg').split(',')[1];
+  });
+  for (const decision of ['rechazado','aceptado']) {
+    let id='15000000-0000-4000-8000-000000000001';
+    if (localPg) {
+      const owner=await psql(`select to_json(p.profile_id) from public.providers p join public.profiles u on u.id=p.profile_id
+        where p.category_id='plomeria' and u.role='provider' and not p.is_demo order by p.id limit 1`,'postgres');
+      const orderId=await psql(`update public.orders o set provider_id=(select id from public.providers where profile_id=${encode(owner)}::uuid),
+        flow_status='en_progreso',status='en_proceso' where ref=${encode(guestRef)} returning to_json(o.id)`,'postgres');
+      id=await psql(`select to_json(public.market_propose_photo_extra(${encode(orderId)}::uuid,gen_random_uuid(),'Válvula de prueba',
+        'Material requerido de prueba',8,${encode(image)}))`,'authenticated',owner);
+    }
+    guestExtras.set(guestRef,{id,image,state:'pendiente'});
+    await guest.getByRole('button',{name:'Consultar estado'}).click();
+    const approve=guest.getByRole('button',{name:/^Aprobar .*8/});
+    await approve.waitFor();
+    assert.equal(await approve.isEnabled(),false);
+    await guest.getByRole('button',{name:'Ver foto del extra'}).click();
+    await guest.getByRole('img',{name:'Foto del extra propuesto'}).waitFor();
+    const button=decision==='rechazado' ? guest.getByRole('button',{name:'Rechazar extra'}) : approve;
+    await button.click();
+    await guest.getByText(decision==='rechazado' ? 'Extra rechazado. El total no cambió.' : 'Extra aprobado.',{exact:true}).waitFor();
+  }
   await guest.getByLabel('Clave privada').fill('aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa');
   await guest.getByRole('button',{name:'Consultar estado'}).click();
   await guest.getByText('Revisa la referencia y la clave de seguimiento.').waitFor();

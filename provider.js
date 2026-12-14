@@ -5,15 +5,10 @@ const providerTabs = { pedidos:'Mis trabajos', solicitudes:'Solicitudes', agenda
 
 function providerInbox() {
   const offers=workspaceEntries('oferta').filter(item=>item.recipient_id===model.person.id && item.state==='pendiente');
-  return `<div class="market-grid"><section class="panel market-card"><h2>Emergencias difundidas</h2>
+  return `<div class="market-grid"><section class="panel market-card"><h2>Ofertas de emergencia para ti</h2>
     ${activityList(offers,item=>`<p class="note" data-expiry="${esc(item.expires_at)}">${esc(fdate(item.expires_at))}</p>`+
       entryAction('aceptar_oferta',item,'Aceptar emergencia')+entryAction('rechazar_oferta',item,'Rechazar'),'Cuando estés en línea, aquí verás las ofertas cercanas.')}</section>
-    <section class="panel market-card"><h2>Solicitudes abiertas</h2><ul class="market-items">${model.open.map(item=>
-      `<li><strong>${esc(item.service_name)}</strong><p>${esc(item.ref)} · ${esc(item.zone_name ?? 'Quito')}</p>
-      <p class="note">Rango ${esc(usd(item.base_price))} – ${esc(usd(item.price_ceiling))}</p>
-      ${workspaceForm('cotizar',item.id,marketField('Monto estimado (USD)',marketInput('amount',`type="number" step="0.01" min="${Number(item.base_price)}" max="${Number(item.price_ceiling ?? 100000)}" required`))+
-        marketField('Detalle de la propuesta',marketNote()),'Enviar propuesta')}</li>`).join('')}</ul>
-    ${model.open.length ? '' : emptyMarket('No hay solicitudes abiertas para tu oficio y cobertura.')}</section></div>`;
+    <section class="panel market-card"><h2>Cotizaciones</h2><p>Operaciones revisa las solicitudes. Los trabajos que te asignen aparecerán en Mis trabajos.</p></section></div>`;
 }
 
 function providerProfile() {
@@ -90,8 +85,10 @@ function providerOrderActions(order,state) {
   const members=workspaceEntries('miembro');
   return `${next ? workspaceForm('estado',order.id,'',marketLabel(next),{state:next}) : ''}
     ${state==='asignado' ? workspaceForm('estado',order.id,'','Rechazar trabajo',{state:'rechazado'}) : ''}
-    ${state==='en_progreso' ? collapsible('Proponer un extra',workspaceForm('extra',order.id,marketField('Material o trabajo',marketInput('title','required maxlength="140"'))+
-        marketField('Monto estimado',marketInput('amount','required type="number" min="0.01" step="0.01"'))+marketField('Explicación',marketNote()),'Enviar a aprobación')) : ''}
+    ${state==='en_progreso' && order.payment_status==='pendiente' ? collapsible('Proponer un extra',workspaceForm('extra',order.id,marketField('Material o trabajo',marketInput('title','required minlength="3" maxlength="140"'))+
+        marketField('Precio en USD',marketInput('amount','required type="number" min="0.01" max="100000" step="0.01"'))+
+        marketField('Explicación','<textarea name="detail" required minlength="3" maxlength="1000"></textarea>')+
+        mediaInput('Foto del extra',true),'Enviar a aprobación')) : ''}
     ${order.request_mode==='proyecto' ? collapsible('Registrar progreso',workspaceForm('hito',order.id,
       marketField('Hito',marketInput('title','required maxlength="140"'))+marketField('Avance (%)',marketInput('amount','required type="number" min="0" max="100"'))+
       marketField('Detalle',marketNote()),'Registrar hito')) : ''}
