@@ -63,7 +63,8 @@ home:'<path d="M4 11 12 4l8 7M6 9.5V20h12V9.5M10 20v-5h4v5"/>'
 const ico=n=>`<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICO[n]||''}</svg>`;
 
 const sb = CONFIG.URL && CONFIG.KEY && window.supabase
-  ? window.supabase.createClient(CONFIG.URL, CONFIG.KEY)
+  ? window.supabase.createClient(CONFIG.URL, CONFIG.KEY, document.body.hasAttribute('data-auth-recovery') ?
+    { auth:{ persistSession:false, autoRefreshToken:false } } : undefined)
   : null;
 const ready = Promise.resolve(sb);
 
@@ -124,6 +125,12 @@ function whatsappLink(phone, message = '') {
   return number ? `https://wa.me/${number}${message ? `?text=${encodeURIComponent(message)}` : ''}` : '';
 }
 
+function supportContact(message = 'Hola, necesito ayuda con A Punto.') {
+  const link = whatsappLink(CONFIG.SUPPORT_WHATSAPP, message);
+  return link ? `<a href="${esc(link)}" class="btn secondary" target="_blank" rel="noopener noreferrer">Consultar por WhatsApp</a>`
+    : '<p class="note">WhatsApp de A Punto pendiente de habilitar.</p>';
+}
+
 function mapsLink(order) {
   const search = order.lat != null && order.lng != null ? `${order.lat},${order.lng}` : order.address;
   return search ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(search)}` : '';
@@ -168,7 +175,7 @@ function authView(el, done, { allowRegistration = true, title: signinTitle = 'In
         ${signup ? `<label class="field">Nombre completo<input name="full_name" required minlength="2" maxlength="100" autocomplete="name"></label>
           <label class="field">Teléfono / WhatsApp<input name="phone" type="tel" required maxlength="24" autocomplete="tel" placeholder="Ej. 099 123 4567"></label>` : ''}
         <label class="field">Correo<input name="email" type="email" required maxlength="254" autocomplete="email"></label>
-        ${recovery ? '' : `<label class="field">Contraseña<input name="password" type="password" required minlength="6" maxlength="128" autocomplete="${signup ? 'new-password' : 'current-password'}"></label>`}
+        ${recovery ? '' : `<label class="field">Contraseña<input name="password" type="password" required ${signup ? 'minlength="8"' : ''} maxlength="128" autocomplete="${signup ? 'new-password' : 'current-password'}"></label>`}
         <p class="notice" aria-live="polite" hidden></p>
         <button class="btn primary" type="submit">${recovery ? 'Enviar enlace' : signup ? 'Crear cuenta' : 'Entrar'}</button>
       </form>

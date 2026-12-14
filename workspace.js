@@ -55,6 +55,7 @@ function ordersPanel() {
 }
 
 function statusMap(order,events) {
+  if (!CONFIG.DEMO) return '';
   const active = ['en_camino','en_sitio','en_progreso'].includes(orderState(order));
   if (!active || order.lat == null || order.lng == null) return '';
   const lat = Number(order.lat), lng = Number(order.lng);
@@ -130,15 +131,27 @@ function storagePanel() {
 function registrationPanel() {
   const application = workspaceEntries('alta')[0];
   return `<div class="market-grid"><section class="panel market-card"><h2>Postulación profesional</h2>
-    ${application ? activityList([application]) : workspaceForm('alta',null,
-      marketField('Nombre profesional o de la empresa',marketInput('title','required maxlength="140"',model.person.full_name))+
-      marketField('Oficio',marketSelect('category_id',model.categories.map(c=>[c.id,c.name])))+
-      marketField('Sector principal',marketSelect('zone_id',model.zones.map(z=>[z.id,z.name])))+
-      marketField('Experiencia y trabajos que realizas',marketNote()),'Enviar datos de postulación')}</section>
+    <div id="my-application" aria-live="polite">Consultando tu postulación…</div>
+    ${application ? '<h3>Postulación anterior</h3>' + activityList([application]) : ''}</section>
     ${application ? `<section class="panel market-card"><h2>Documentos</h2>${activityList(workspaceEntries('documento'))}
       ${workspaceForm('documento',null,marketField('Tipo de documento',marketSelect('title',[
         ['Cédula','Cédula'],['Título','Título'],['Certificado','Certificado'],['Antecedentes','Antecedentes']]))+
         mediaInput('Documento privado',false),'Adjuntar documento')}</section>` : ''}</div>`;
+}
+
+async function showMyApplication(panel) {
+  try {
+    const rows = await marketRows(sb.from('professional_applications').select('state,created_at')
+      .eq('owner_id',model.person.id).order('created_at',{ascending:false}).limit(1));
+    if (!panel.isConnected) return;
+    const application = rows[0];
+    const labels = { pendiente:'Pendiente de revisión', aprobado:'Revisión aprobada', rechazado:'Revisión cerrada' };
+    panel.innerHTML = application ? `<p><strong>${esc(labels[application.state])}</strong> · ${esc(fdate(application.created_at))}</p>`
+      : '<p class="note">Aquí aparecerá la postulación enviada desde tu cuenta.</p>';
+    if (application?.state !== 'pendiente') panel.insertAdjacentHTML('beforeend','<a href="postular.html" class="btn secondary">Postular como profesional</a>');
+  } catch {
+    if (panel.isConnected) panel.textContent='Por ahora no podemos consultar tu postulación.';
+  }
 }
 
 function notificationPanel() {
@@ -148,6 +161,11 @@ function notificationPanel() {
 
 function renderWorkspace() {
   const tabs = model.provider && typeof providerTabs==='object' ? providerTabs : workspaceTabs;
+  if (model.person.role === 'provider' && !model.provider) {
+    workspace.innerHTML = `<h1>Espacio profesional</h1><p class="notice">Tu perfil profesional todavía no está vinculado a esta cuenta.</p>
+      ${supportContact()}<button class="btn ghost" data-logout type="button">Salir</button>`;
+    return;
+  }
   if (!Object.hasOwn(tabs,model.tab)) model.tab='pedidos';
   const sections = { pedidos:ordersPanel,guardados:storagePanel,notificaciones:notificationPanel,alta:registrationPanel,
     ...(model.provider && typeof providerSections==='object' ? providerSections : {}) };
@@ -160,6 +178,7 @@ function renderWorkspace() {
     <nav class="market-tabs" aria-label="Mi espacio">${Object.entries(tabs).map(([id,label])=>`<button class="btn ${id===model.tab ? 'primary':'secondary'}"
       data-tab="${id}" type="button" ${id===model.tab ? 'aria-current="page"' : ''}>${esc(label)}</button>`).join('')}</nav>
     <p id="workspace-note" role="status" class="note">${esc(model.notice)}</p><div class="market-section">${sections[model.tab]()}</div>`;
+  if (model.tab === 'alta') showMyApplication($('#my-application'));
 }
 
 function fieldValues(data) {
@@ -218,10 +237,18 @@ workspace.addEventListener('click', async event => {
 });
 
 async function openWorkspace() {
-  if (!await ready) { workspace.innerHTML='<h1>Mi espacio</h1><p class="note">Conecta Supabase para acceder a tu cuenta.</p>'; return; }
+  if (!await ready) {
+    workspace.innerHTML=`<h1>Mi espacio</h1><p class="notice">Por ahora no podemos abrir el acceso a cuentas.</p>
+      ${supportContact()}<a href="./" class="btn ghost">Volver al inicio</a>`;
+    return;
+  }
   try {
     model.person=await profile();
-    if (!model.person) { authView(workspace,openWorkspace); return; }
+    if (!model.person) {
+      workspace.innerHTML='<h1>Mi espacio</h1><div id="workspace-auth"></div><div class="actions"><a href="postular.html" class="btn ghost">Postular como profesional</a><a href="./" class="btn ghost">Volver al inicio</a></div>';
+      authView($('#workspace-auth'),openWorkspace);
+      return;
+    }
     model.tab=workspaceUrl.get('tab') || 'pedidos';
     const [zones,categories,providers]=await Promise.all([
       marketRows(sb.from('service_zones').select('*').order('name')),

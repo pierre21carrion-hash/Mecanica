@@ -159,6 +159,14 @@ La migración `20261214201936_guest_orders_with_photo.sql` habilita la nueva ope
 
 Para volver atrás, revierte el frontend y utiliza la función anterior de pedidos. Deja la migración aplicada para conservar fotos, claves y pedidos que ya entraron. Si se requiere retirar la operación nueva, revoca su ejecución por separado tras reconciliar los pedidos. Eliminar la tabla borraría las fotos y no forma parte del rollback.
 
+### Postulaciones y permisos
+
+Aplica `20261214203439_professional_applications.sql` después de las migraciones anteriores en tu base de pruebas. Entra a `/postular.html` para enviar una postulación. Para asociarla a una cuenta, inicia sesión antes de enviarla. La bandeja **Postulaciones** de `/admin.html` requiere rol `admin`. La decisión de revisión queda registrada con fecha y revisor. El alta del perfil profesional se gestiona por separado después de verificar al postulante.
+
+Ejecuta `psql -X -v ON_ERROR_STOP=1 '<URL de PostgreSQL local>' -f supabase/tests/professional_applications.sql` para comprobar acceso por rol, titular y estado de revisión. Ejecuta también `marketplace.sql`, `marketplace_workflows.sql` y `guest_intake.sql`. La prueba de navegador comprende las pantallas de cuenta con respuestas Auth simuladas. Prueba el correo real con Mailpit en una instalación local de Supabase y agrega `/restablecer.html` a los destinos permitidos de cada entorno.
+
+Para retroceder el frontend, conserva la tabla de postulaciones. Si retiras el formulario, deshabilita la ejecución del RPC de envío con una migración posterior aprobada. Conserva los registros y el historial de revisión.
+
 Regenera el archivo acumulado con `npm run sql:sync` al añadir una migración.
 
 ## Antes de producción

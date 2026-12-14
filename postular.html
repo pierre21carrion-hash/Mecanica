@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="es-EC">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Postulación profesional · A Punto</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="customer.css">
+  <script defer src="runtime-config.js"></script>
+  <script defer src="vendor/supabase.js"></script>
+  <script defer src="config.js"></script>
+  <script defer src="shared.js"></script>
+  <script defer src="postular.js"></script>
+</head>
+<body class="customer-site">
+  <header class="site-header"><div class="shell customer-header"><a class="brand" href="./">A Punto</a></div></header>
+  <main class="shell customer-main">
+    <section class="customer-narrow panel">
+      <h1>Postular como profesional</h1>
+      <p>A Punto revisará tus datos y te contactará por WhatsApp. Si ya tienes cuenta, <a href="workspace.html?tab=alta">entra a Mi espacio</a> antes de enviar para consultar el estado luego.</p>
+      <p id="apply-status" role="status">Cargando oficios y sectores…</p>
+      <form id="apply-form" hidden>
+        <label class="field">Nombre<input name="name" autocomplete="name" required minlength="2" maxlength="120"></label>
+        <label class="field">WhatsApp<input type="tel" name="whatsapp" autocomplete="tel" required maxlength="24" placeholder="Ej. 099 123 4567"></label>
+        <div class="field-grid">
+          <div class="field"><label for="apply-category">Oficio</label><select id="apply-category" name="category_id" required><option value="">Selecciona un oficio</option></select></div>
+          <div class="field"><label for="apply-zone">Sector principal</label><select id="apply-zone" name="zone_id" required><option value="">Selecciona un sector</option></select></div>
+        </div>
+        <label class="field">Experiencia<textarea name="experience" minlength="10" maxlength="700" required></textarea></label>
+        <label class="field">Servicios que realizas<textarea name="services" minlength="5" maxlength="600" required></textarea></label>
+        <label class="field">Precios de visita o trabajos comunes en dólares<textarea name="prices" minlength="3" maxlength="500" required></textarea></label>
+        <label class="field">Días y horarios en los que trabajas<input name="schedule" minlength="3" maxlength="250" required></label>
+        <label class="field">Factura o registro tributario<select name="tax_status" required>
+          <option value="">Selecciona una opción</option><option value="factura">Emito factura</option>
+          <option value="ruc">Tengo RUC</option><option value="ninguno">Aún no tengo</option>
+        </select></label>
+        <label class="field">Referencias<textarea name="references_note" minlength="3" maxlength="600" required></textarea></label>
+        <p class="note">Comparte referencias que tengas autorización para compartir.</p>
+        <fieldset>
+          <legend>Reglas del servicio</legend>
+          <ul>
+            <li>Confirmar el precio antes de empezar y pedir aprobación para cualquier extra.</li>
+            <li>Tomar fotos antes y después, con permiso del cliente.</li>
+            <li>Respetar la garantía de mano de obra y la comisión sobre trabajo cerrado y pagado.</li>
+          </ul>
+          <label><input type="checkbox" name="accepted_rules" required> Acepto estas reglas.</label>
+        </fieldset>
+        <div class="actions"><button class="btn customer-cta" type="submit">Enviar postulación</button></div>
+      </form>
+      <div id="apply-help"></div>
+    </section>
+  </main>
+</body>
+</html>

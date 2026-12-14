@@ -12,7 +12,7 @@
   <script defer src="shared.js"></script>
   <script defer src="restablecer.js"></script>
 </head>
-<body>
+<body data-auth-recovery>
   <header class="site-header"><a class="brand" href="/">A Punto</a></header>
   <main class="shell" id="app" tabindex="-1">
     <section class="panel auth" aria-labelledby="reset-title">
@@ -20,6 +20,7 @@
       <p id="reset-message" class="notice" aria-live="polite">Verificando el enlace…</p>
       <form hidden>
         <label class="field">Contraseña nueva<input name="password" type="password" minlength="8" maxlength="128" autocomplete="new-password" required></label>
+        <label class="field">Confirma la contraseña<input name="confirmation" type="password" minlength="8" maxlength="128" autocomplete="new-password" required></label>
         <button class="btn primary" type="submit">Guardar contraseña</button>
       </form>
       <p><a href="/">Volver a A Punto</a></p>

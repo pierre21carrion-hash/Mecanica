@@ -1,5 +1,13 @@
 # Estado del piloto A Punto
 
+## Fase 4
+
+El registro, el ingreso y la recuperación usan Supabase Auth. La pantalla de recuperación conserva su sesión en memoria y pide confirmar la contraseña. El cliente ve sus pedidos y el profesional sus trabajos asignados. Las postulaciones nuevas se reciben desde `/postular.html`, con cuenta opcional. Cuando se envían desde una cuenta, el titular puede ver su estado en Mi espacio.
+
+La bandeja de Postulaciones de Operaciones permite a un administrador revisar los datos y registrar su decisión. Aprobar la revisión no cambia el rol ni publica un perfil. Se conservan las pantallas de solicitudes, profesionales, precios, zonas, soporte y reclamos.
+
+Permisos probados en PostgreSQL local: titular y administrador en postulaciones, bloqueo a otros clientes y a staff, rechazo de escritura directa, revisión auditada, aislamiento de pedidos por dueño y asignación, y acceso privado a documentos y fotos. El navegador usa un servidor simulado para Auth. La entrega real del correo, las redirecciones alojadas y Realtime siguen pendientes de verificación.
+
 ## Fase 3
 
 Urgencia, agenda y cotización aceptan contacto sin cuenta. La agenda reserva un cupo real y revalida el importe al confirmar. La cotización exige descripción y foto; el cliente ve «Precio por confirmar» mientras operaciones revisa. La foto y el pedido se guardan en la misma transacción, y repetir el envío con el mismo ID conserva la referencia. Al fallar el catálogo, el formulario de ayuda conserva lo que se escribió y prepara el texto para WhatsApp.

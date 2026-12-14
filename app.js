@@ -151,7 +151,7 @@ function showHome(options) {
         <h2 id="customer-join-title">Trabaja con nosotros</h2>
         <p>Registra tu oficio, experiencia y cobertura en Quito. Revisaremos tu solicitud.</p>
       </div>
-      <a href="workspace.html?tab=alta" class="btn customer-cta">Postular como profesional ${ico('chev')}</a>
+      <a href="postular.html" class="btn customer-cta">Postular como profesional ${ico('chev')}</a>
     </section>`, options);
 }
 

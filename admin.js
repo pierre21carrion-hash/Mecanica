@@ -8,6 +8,7 @@
     categories: 'Oficios',
     services: 'Servicios',
     providers: 'Profesionales',
+    applications: 'Postulaciones',
     reports: 'Indicadores', support: 'Soporte y verificación', policies: 'Políticas y comisiones',
   };
   const modes = { emergencia: 'Emergencia', agendado: 'Agendado', cotizacion:'Cotización', visita_tecnica:'Visita técnica', proyecto:'Proyecto' };
@@ -154,7 +155,7 @@
       }
       await bootDashboard();
     } catch {
-      accessPage('No se pudo abrir el panel', 'Revisa la conexión y vuelve a intentarlo.', { retry: true });
+      accessPage('No se pudo abrir el panel', 'Por ahora el panel de operaciones no está disponible.', { retry: true });
     }
   }
 
@@ -174,7 +175,8 @@
       ${message('ops-system')}
       <dl class="operations-metrics" id="ops-metrics" aria-label="Resumen de solicitudes"></dl>
       <nav class="operations-tabs" aria-label="Secciones de operaciones">
-        ${listOptions(pages).map(([id, label]) => `<button type="button" data-page="${id}">${esc(label)}</button>`).join('')}
+        ${listOptions(pages).filter(([id]) => id !== 'applications' || isAdmin())
+          .map(([id, label]) => `<button type="button" data-page="${id}">${esc(label)}</button>`).join('')}
       </nav>
       ${message('ops-section-message')}
       <section id="ops-content" aria-label="${pages.orders}"></section>`;
@@ -263,7 +265,7 @@
     const content = $('#ops-content');
     content.setAttribute('aria-label', pages[state.page]);
     if (state.page === 'orders') renderOrders(content);
-    else if (['reports','support','policies'].includes(state.page)) drawOpsExtension(content,state.page,state.account,state.metrics,state.orders);
+    else if (['reports','support','policies','applications'].includes(state.page)) drawOpsExtension(content,state.page,state.account,state.metrics,state.orders);
     else renderEntities(content);
   }
 

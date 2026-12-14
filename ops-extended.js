@@ -4,6 +4,37 @@ const opsRow=(label,value)=>`<div class="panel"><span>${esc(label)}</span><stron
 const opsForm=(op,fields,label,entry='')=>`<form data-extended="${esc(op)}" data-entry="${esc(entry)}">${fields}${marketButton(label,'secondary')}</form>`;
 const opsNumber=(name,label,value,min,max,step=1)=>marketField(label,marketInput(name,`type="number" required min="${min}" max="${max}" step="${step}"`,value));
 
+async function opsApplications() {
+  const read = pending => {
+    let query = sb.from('professional_applications').select(
+      'id,name,whatsapp,category_id,zone_id,experience,services,prices,schedule,tax_status,references_note,state,created_at,review_note,categories(name),service_zones(name)');
+    query = pending ? query.eq('state','pendiente') : query.neq('state','pendiente');
+    return marketRows(query.order('created_at',{ascending:false}).limit(25));
+  };
+  const [pending, archived] = await Promise.all([read(true),read(false)]);
+  const label = { pendiente:'Pendiente de revisión', aprobado:'Revisión aprobada', rechazado:'Rechazada' };
+  const tax = { factura:'Emite factura', ruc:'Tiene RUC', ninguno:'Aún no tiene' };
+  const card = item => {
+    const contact = whatsappLink(item.whatsapp,'Hola, soy del equipo de A Punto. Quisiera revisar tu postulación.');
+    const fields = [
+      ['Oficio',item.categories?.name ?? item.category_id],['Sector',item.service_zones?.name ?? item.zone_id],['Experiencia',item.experience],
+      ['Servicios',item.services],['Precios declarados',item.prices],['Horario',item.schedule],
+      ['Factura o registro',tax[item.tax_status]],['Referencias',item.references_note],
+    ];
+    return `<details class="panel market-card market-stack"><summary>${esc(item.name)} · ${esc(label[item.state])}</summary>
+      <p class="note">${esc(fdate(item.created_at))}</p><dl class="price-lines">${fields.map(([title,value])=>
+        `<div><dt>${esc(title)}</dt><dd>${esc(value ?? '—')}</dd></div>`).join('')}</dl>
+      ${contact ? `<a href="${esc(contact)}" class="btn secondary" target="_blank" rel="noopener noreferrer">Contactar por WhatsApp</a>` : ''}
+      ${item.state==='pendiente' ? opsForm('review_application',
+        marketField('Decisión',marketSelect('state',[['','Selecciona'],['aprobado','Aprobar revisión'],['rechazado','Rechazar']],'','required'))+
+        marketField('Nota de la revisión (opcional)',marketNote('detail',600)),
+        'Guardar revisión',item.id) : `<p class="note">${esc(item.review_note ?? '')}</p>`}</details>`;
+  };
+  return `<h2>Postulaciones profesionales</h2><p class="note">La revisión se registra aquí. El alta de la cuenta y la publicación del perfil se gestionan por separado.</p>
+    <h3>Pendientes</h3>${pending.map(card).join('') || '<p class="note">No hay postulaciones pendientes.</p>'}
+    <h3>Revisadas recientemente</h3>${archived.map(card).join('') || '<p class="note">Todavía no hay revisiones.</p>'}`;
+}
+
 function opsReport(metrics) {
   const percent=value=>value==null ? '—' : `${value} %`;
   const grouping=(title,values)=>`<section class="panel"><h3>${esc(title)}</h3><dl class="price-lines">${Object.entries(values ?? {}).map(([label,value])=>
@@ -79,7 +110,8 @@ async function drawOpsExtension(container,page,account,metrics) {
   pane.innerHTML='<p class="note" role="status">Cargando…</p>';
   container.replaceChildren(pane);
   try {
-    const content=page==='reports' ? opsReport(metrics) : page==='support' ? await opsSupport(admin) : await opsPolicies(admin);
+    const content=page==='reports' ? opsReport(metrics) : page==='support' ? await opsSupport(admin)
+      : page==='applications' ? (admin ? await opsApplications() : '<p>Acceso restringido.</p>') : await opsPolicies(admin);
     if (!pane.isConnected) return;
     pane.innerHTML=`<p class="note" role="status" data-extended-note></p>${content}`;
   } catch (error) { pane.textContent=error.message; return; }
@@ -100,6 +132,8 @@ async function drawOpsExtension(container,page,account,metrics) {
         const mutation=values.name ? sb.from('service_zones').insert({id:values.id,name:values.name,lat:Number(values.lat),lng:Number(values.lng)}) :
           sb.from('service_zones').update({active:values.active==='true'}).eq('id',values.id);
         await marketRows(mutation);
+      } else if (op==='review_application') {
+        await rpc('market_review_application',{ p_application_id:form.dataset.entry,p_state:values.state,p_note:values.detail || null });
       } else await marketAction(op,null,{entry_id:form.dataset.entry,...values,amount:values.amount ? Number(values.amount):undefined,data:values});
       if (pane.isConnected) await drawOpsExtension(container,page,account,metrics);
     } catch (error) { notice.textContent=error.message; }

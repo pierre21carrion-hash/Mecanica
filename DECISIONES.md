@@ -6,3 +6,4 @@
 4. Mantener el buscador operativo durante fallos remotos. Las sugerencias locales orientan y los resultados señalan si no se puede comprobar la disponibilidad.
 5. Guardar una foto JPEG pequeña por solicitud en la misma transacción que crea el pedido. Así un reintento conserva la referencia y la foto y un envío fallido no deja archivos huérfanos.
 6. Mostrar el importe de los trabajos inciertos como pendiente hasta que operaciones registre un ajuste de precio. Los pedidos regulares conservan el importe inicial calculado por PostgreSQL.
+7. Separar la revisión de una postulación de la asignación del rol profesional. Una postulación de invitado no se vincula por coincidencia de teléfono. Los envíos repetidos reciben la misma respuesta genérica y no crean otra postulación pendiente.

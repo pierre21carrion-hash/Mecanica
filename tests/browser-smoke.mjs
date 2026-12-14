@@ -22,6 +22,9 @@ const booked={...service,id:'plo_instalacion',name:'Instalación de grifería',m
 const estimate={...booked,id:'limpieza-3',category_id:'limpieza',name:'Limpieza posterior a mudanza',request_modes:['cotizacion']};
 const appointment=new Date(Date.now()+3*86400000).toISOString().slice(0,10);
 const submitted = new Map();
+const applications = [];
+const authCalls = [];
+const applicationKey = '14000000-0000-4000-8000-000000000001';
 const zones=[{id:'carolina',name:'La Carolina',lat:-.18,lng:-78.48}];
 const quote={base_amount:30,extra_amount:8,subtotal_amount:38,total_amount:38,platform_fee_pct:18,platform_fee_amount:6.84,provider_payout_amount:31.16};
 const order={id:jobId,ref:'QT-BROWSER',service:booked.id,category_id:'plomeria',provider_id:provider,user_id:person,services:{name:booked.name},
@@ -73,10 +76,35 @@ async function open(role,width,path) {
   await page.route('http://127.0.0.1:4712/**',async route=>{
     const url=new URL(route.request().url()), endpoint=url.pathname.split('/').at(-1);
     const payload=route.request().method()==='POST' ? route.request().postDataJSON() : {};
+    const user = { id:person,email:'account@example.test',aud:'authenticated',role:'authenticated' };
+    const authToken = `eyJhbGciOiJIUzI1NiJ9.${Buffer.from(JSON.stringify({sub:person,exp:Math.floor(Date.now()/1000)+3600,role:'authenticated'})).toString('base64url')}.c2ln`;
     const data={categories:[...categoryRows,cleaning],services:[service,booked,estimate],service_zones:zones,providers:[listing],orders:[order],market_activity:[],provider_service_rates:[],
-      profiles:{id:person,full_name:'Persona de prueba',role,phone:'0991234567'},market_queue:{items:[order],total:1},market_metrics:{orders:1,volume:38,commission:6.84},
+      profiles:{id:person,full_name:'Persona de prueba',role:role || 'client',phone:'0991234567'},market_queue:{items:[order],total:1},market_metrics:{orders:1,volume:38,commission:6.84},
       market_opportunities:[],market_audit_order:[],market_action:{state:'aceptado'},market_set_rate:34,market_my_rating:4.7,market_settings:{commission_pct:18,cancellation_hours:2,search_radius_km:20,offer_seconds:120,offer_batch:3,match_order:'distancia'},
       market_price_preview:quote,market_available_slots:[{slot_at:`${appointment}T13:00:00Z`,available:true}]};
+    if (url.pathname.startsWith('/auth/')) {
+      authCalls.push({endpoint,method:route.request().method(),redirect:url.searchParams.get('redirect_to'),
+        passwordChanged:endpoint==='user' && route.request().method()==='PUT'});
+      if (endpoint==='signup' || endpoint==='user') data[endpoint]=user;
+      if (endpoint==='token') data[endpoint]={user,access_token:authToken,refresh_token:'fixture',expires_in:3600,token_type:'bearer'};
+      if (endpoint==='recover') data[endpoint]={};
+    }
+    if (endpoint==='market_apply_professional') {
+      assert.equal(payload.p_details.accepted_rules,true);
+      applications.push({...payload.p_details,id:applicationKey,state:'pendiente',created_at:new Date().toISOString(),
+        categories:{name:'Plomería'},service_zones:{name:'La Carolina'}});
+      data[endpoint]={received:true};
+    }
+    if (endpoint==='professional_applications') {
+      data[endpoint]=role==='admin' ? applications.filter(item=>
+        url.searchParams.get('state')==='eq.pendiente' ? item.state==='pendiente' : item.state!=='pendiente') : [];
+    }
+    if (endpoint==='market_review_application') {
+      assert.equal(role,'admin');
+      const item=applications.find(entry=>entry.id===payload.p_application_id);
+      Object.assign(item,{state:payload.p_state,review_note:payload.p_note});
+      data[endpoint]=null;
+    }
     if (endpoint==='market_track_order') {
       const saved=submitted.get(payload.p_ref);
       data[endpoint]=saved?.result.tracking_token===payload.p_token ? {
@@ -169,6 +197,56 @@ try {
   }
   await submitGuest('agendado');
   await submitGuest('cotizacion');
+  const account=await open(null,390,'workspace.html');
+  await account.getByRole('button',{name:'Crear cuenta',exact:true}).click();
+  await account.getByLabel('Nombre completo').fill('Cuenta de prueba');
+  await account.getByLabel('Teléfono / WhatsApp').fill('0998765432');
+  await account.getByLabel('Correo').fill('account@example.test');
+  await account.getByLabel('Contraseña',{exact:true}).fill('ejemplo-1234');
+  await account.getByRole('button',{name:'Crear cuenta',exact:true}).click();
+  await account.getByText('Revisa tu correo para confirmar la cuenta.',{exact:false}).waitFor();
+  await account.getByRole('button',{name:'Volver a iniciar sesión'}).click();
+  await account.getByRole('button',{name:'Olvidé mi contraseña'}).click();
+  await account.getByLabel('Correo').fill('account@example.test');
+  await account.getByRole('button',{name:'Enviar enlace'}).click();
+  await account.getByText('Si hay una cuenta con ese correo, recibirás un enlace',{exact:false}).waitFor();
+  assert.equal(new URL(authCalls.find(call=>call.endpoint==='recover').redirect).pathname,'/restablecer.html');
+  await account.getByRole('button',{name:'Volver a iniciar sesión'}).click();
+  await account.getByLabel('Correo').fill('account@example.test');
+  await account.getByLabel('Contraseña',{exact:true}).fill('ejemplo-1234');
+  await account.getByRole('button',{name:'Entrar',exact:true}).click();
+  await account.getByRole('heading',{name:'Mis pedidos'}).waitFor();
+
+  const token = `eyJhbGciOiJIUzI1NiJ9.${Buffer.from(JSON.stringify({sub:person,exp:Math.floor(Date.now()/1000)+3600,role:'authenticated'})).toString('base64url')}.c2ln`;
+  const recovery=await open(null,390,`restablecer.html#access_token=${token}&refresh_token=fixture&expires_in=3600&token_type=bearer&type=recovery`);
+  await recovery.getByLabel('Contraseña nueva').fill('ejemplo-distinto');
+  await recovery.getByLabel('Confirma la contraseña').fill('ejemplo-no-coincide');
+  await recovery.getByRole('button',{name:'Guardar contraseña'}).click();
+  await recovery.getByText('Las contraseñas no coinciden.').waitFor();
+  await recovery.getByLabel('Confirma la contraseña').fill('ejemplo-distinto');
+  await recovery.getByRole('button',{name:'Guardar contraseña'}).click();
+  await recovery.getByText('Contraseña actualizada.',{exact:false}).waitFor();
+  assert.equal(recovery.url().includes('access_token'),false);
+  assert.equal(await recovery.evaluate(()=>Boolean(localStorage.getItem('sb-127-auth-token'))),false);
+  assert.equal(authCalls.filter(call=>call.passwordChanged).length,1);
+
+  const applicant=await open(null,360,'');
+  await applicant.getByRole('link',{name:'Postular como profesional'}).click();
+  await applicant.getByLabel('Nombre',{exact:true}).fill('Postulante de prueba');
+  await applicant.getByLabel('WhatsApp',{exact:true}).fill('0998675301');
+  await applicant.getByLabel('Oficio',{exact:true}).selectOption('plomeria');
+  await applicant.getByLabel('Sector principal',{exact:true}).selectOption('carolina');
+  await applicant.getByLabel('Experiencia',{exact:true}).fill('Experiencia de prueba en reparaciones');
+  await applicant.getByLabel('Servicios que realizas').fill('Reparación de grifos');
+  await applicant.getByLabel('Precios de visita o trabajos comunes en dólares').fill('Importes de prueba');
+  await applicant.getByLabel('Días y horarios en los que trabajas').fill('Martes por la tarde');
+  await applicant.getByLabel('Factura o registro tributario').selectOption('ruc');
+  await applicant.getByLabel('Referencias',{exact:true}).fill('Referencia ficticia para pruebas');
+  assert.equal(await applicant.getByLabel('Acepto estas reglas.').evaluate(input=>input.validity.valueMissing),true);
+  await applicant.getByLabel('Acepto estas reglas.').check();
+  await applicant.getByRole('button',{name:'Enviar postulación'}).click();
+  await applicant.getByText('Recibimos tu envío.',{exact:false}).waitFor();
+  assert.equal(applications[0].state,'pendiente');
   const client=await open('client',1280,'workspace.html');
   await client.getByRole('button',{name:booked.name}).click();
   await client.getByRole('heading',{name:'Línea de tiempo'}).waitFor();
@@ -183,6 +261,16 @@ try {
   await admin.getByText('Comisión estimada',{exact:true}).waitFor();
   await admin.getByRole('button',{name:'Políticas y comisiones'}).click();
   await admin.getByRole('heading',{name:'Reglas operativas'}).waitFor();
+  await admin.getByRole('button',{name:'Postulaciones',exact:true}).click();
+  await admin.getByText('Postulante de prueba · Pendiente de revisión').click();
+  await admin.getByLabel('Decisión').selectOption('aprobado');
+  await admin.getByRole('button',{name:'Guardar revisión'}).click();
+  await admin.getByText('Postulante de prueba · Revisión aprobada').waitFor();
+  const staff=await open('staff',390,'admin.html');
+  await staff.getByRole('heading',{name:'Operaciones'}).waitFor();
+  assert.equal(await staff.getByRole('button',{name:'Postulaciones',exact:true}).count(),0);
+  const nonAdmin=await open('client',390,'admin.html');
+  await nonAdmin.getByRole('heading',{name:'Acceso restringido'}).waitFor();
   const offline=await open(null,360,'');
   await offline.route('**/rest/v1/categories**',route=>route.fulfill({
     status:503,json:{code:'fixture_error'},headers:{'Access-Control-Allow-Origin':'*'},
@@ -206,5 +294,5 @@ try {
   assert.equal(await offline.getByLabel('¿Qué necesitas resolver?').inputValue(),'Fuga de prueba');
   for (const page of pages) assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
   assert.deepEqual(exceptions,[]);
-  console.log(`Edge: urgencia, agenda, foto, seguimiento y fallback ${localPg ? 'con API y PostgreSQL local' : 'con fixture HTTP'}, más roles y escritorio/móvil.`);
+  console.log(`Edge: pedidos ${localPg ? 'con API y PostgreSQL local' : 'con fixture HTTP'}, cuentas, recuperación, postulación, revisión y paneles por rol.`);
 } finally { await browser.close(); server.close(); }
