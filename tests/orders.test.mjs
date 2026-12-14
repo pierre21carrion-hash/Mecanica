@@ -102,6 +102,8 @@ test('acepta opciones de modalidad y profesional sin aceptar importes controlado
 test('el selector de cuentas de demostración solo admite Supabase local',()=>{
   assert.equal(readSettings(env).DEMO,false);
   assert.throws(()=>readSettings({...env,A_PUNTO_DEMO:'1'}),/Supabase local/);
+  assert.throws(()=>readSettings({A_PUNTO_DEMO:'1'}),/Supabase local/);
+  assert.throws(()=>readSettings({...env,SUPABASE_URL:'http://127.0.0.1:54321',A_PUNTO_DEMO:'1',VERCEL:'1'}),/Supabase local/);
   assert.equal(readSettings({...env,SUPABASE_URL:'http://127.0.0.1:54321',A_PUNTO_DEMO:'1'}).DEMO,true);
 });
 

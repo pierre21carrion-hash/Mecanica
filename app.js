@@ -115,7 +115,7 @@ function showHome(options) {
         <div class="hero-copy">
           <p class="hero-location">Quito, Ecuador</p>
           <h1 id="customer-title">Servicios a <span>domicilio</span></h1>
-          <p class="hero-description">Encuentra profesionales para tu hogar, tu vehículo o tu negocio. Agenda una visita o pide ayuda urgente.</p>
+          <p class="hero-description">Resuelve trabajos pequeños en Quito con alguien presente. Consulta el precio antes de confirmar y revisa quién viene cuando se asigne la visita.</p>
           <div class="actions">
             <a class="btn customer-cta" href="#servicios" data-action="home-section">Ver servicios ${ico('chev')}</a>
             ${button('Pedir asistencia urgente', 'emergency', 'danger', 'alert')}
@@ -142,7 +142,8 @@ function showHome(options) {
         <div class="customer-questions">
           <h3>Preguntas frecuentes</h3>
           <details><summary>¿Puedo pedir asistencia sin cuenta?</summary><p>Sí. Puedes pedir una urgencia, agendar o solicitar una cotización. Guarda la referencia y la clave privada para seguir tu pedido.</p></details>
-          <details><summary>¿Cómo se define el precio?</summary><p>El catálogo muestra rangos referenciales. Los ajustes requieren tu aprobación.</p></details>
+          <details><summary>¿Cómo se define el precio?</summary><p>Antes de confirmar, revisa el precio, el rango o el costo de la visita. Los extras pendientes quedan fuera del total.</p></details>
+          <details><summary>¿Qué hago si algo sale mal?</summary><p>Consulta la garantía, las opciones para cambiar la cita y el canal de reclamos en las <a href="confianza.html">condiciones del servicio</a>.</p></details>
         </div>
       </div>
     </section>
@@ -1114,6 +1115,7 @@ async function startCustomer() {
   if (link) {
     footer.href = link;
     footer.hidden = false;
+    $('#customer-support-pending').hidden = true;
   }
   if (client) {
     profile().then(me => {

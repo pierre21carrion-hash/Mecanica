@@ -1,6 +1,13 @@
 # A Punto · Servicios a domicilio en Quito
 
-Para revisar la Fase 2, instala Node.js 24, ejecuta `npm ci` y después `npm run dev`. La portada, la búsqueda y la página 404 abren en `http://127.0.0.1:3000` incluso sin Supabase. El estado y las pruebas están en [ESTADO.md](ESTADO.md).
+Para revisar el piloto, instala Node.js 24, ejecuta `npm ci` y después `npm run dev`. La portada, la búsqueda y la página 404 abren en `http://127.0.0.1:3000` incluso sin Supabase. El estado y las 14 comprobaciones están en [ESTADO.md](ESTADO.md).
+
+### Completar la información del piloto
+
+- Edita [confianza.json](confianza.json) y vuelve a compilar. La ruta `/confianza.html` muestra el texto de cada campo. Un valor `null` deja visible el estado pendiente en español. El archivo es público y solo debe contener información autorizada para publicación.
+- Completa con datos confirmados quién responde por A Punto, RUC, domicilio, cobertura, horario, condiciones y plazo de la garantía, cancelación y reprogramación, atención de reclamos, términos y aviso de privacidad. Revisa el alcance, los destinatarios y la retención de datos con el responsable antes de aceptar clientes. [Protección de datos personales en Ecuador](https://www.registrospublicos.gob.ec/marco-legal-protege-tus-datos/) · [Ley Orgánica de Defensa del Consumidor](https://www.produccion.gob.ec/wp-content/uploads/2025/03/LEY-ORGANICA-DE-DEFENSA-DEL-CONSUMIDOR_2022_02_11.pdf)
+- Configura `SUPPORT_WHATSAPP` con el número oficial, y `PILOT_SERVICE_IDS` con los servicios revisados. Compara esos IDs con las filas activas, sus precios y la disponibilidad de profesionales verificados.
+- Repite las pruebas en una vista previa autorizada. Comprueba también correo de alta y recuperación, WhatsApp oficial y el 404 desde Vercel.
 
 ### Configuración de la vista previa del piloto
 
@@ -141,6 +148,7 @@ select cron.schedule('apunto_emergency_rounds', '* * * * *', 'select market_priv
 npm test
 npm run build
 node scripts/sync-sql.mjs --check
+node tests/check-public-secrets.mjs
 ```
 
 Para ejecutar las pruebas de PostgreSQL en la base local de Supabase ya migrada, copia la URL local de base de datos que muestra `supabase status` y úsala en la terminal. Las pruebas revierten sus datos.
@@ -152,6 +160,8 @@ psql -X -v ON_ERROR_STOP=1 'postgresql://postgres:postgres@127.0.0.1:54322/postg
 ```
 
 La prueba de navegador se ejecuta con `node tests/browser-smoke.mjs` después de compilar, con Playwright disponible. `PLAYWRIGHT_MODULE` permite indicar un módulo instalado fuera del proyecto y `BROWSER_CHANNEL` selecciona el navegador (Edge por defecto). La prueba usa respuestas de Auth y Realtime simuladas. Para ejecutar los tres pedidos de invitado contra PostgreSQL, usa `APUNTO_BROWSER_PG=1` y apunta `PGHOST`, `PGPORT`, `PGDATABASE` y `PGUSER` a una base local desechable, migrada y con un profesional elegible de plomería. Este recorrido guarda pedidos y una foto de prueba. Nunca apuntes a producción.
+
+`node tests/public-browser.mjs` arranca el servidor de desarrollo y prueba confianza, menú móvil, la salida de urgencia sin conexión y el HTTP 404. El número de WhatsApp de esta prueba se inyecta solo en el navegador. `node tests/check-public-secrets.mjs` revisa patrones conocidos de credenciales en archivos versionables y en `dist`.
 
 ### Migración de pedidos sin cuenta
 

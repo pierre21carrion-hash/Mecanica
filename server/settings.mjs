@@ -4,7 +4,7 @@ export function readSettings(env = process.env) {
   const whatsapp = env.SUPPORT_WHATSAPP?.trim() || '';
   const rawCommission = (env.DEFAULT_COMMISSION_PERCENT ?? '18').trim();
   const demo = env.A_PUNTO_DEMO === '1';
-  if (demo && url && !['localhost','127.0.0.1','[::1]'].includes(new URL(url).hostname)) {
+  if (demo && (!url || env.VERCEL === '1' || !['localhost','127.0.0.1','[::1]'].includes(new URL(url).hostname))) {
     throw new Error('El selector de roles de demostración requiere Supabase local.');
   }
   if (whatsapp && !/^593(?:[2-7]\d{7}|9\d{8})$/.test(whatsapp)) {

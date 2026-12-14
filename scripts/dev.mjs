@@ -8,6 +8,7 @@ const port = Number(process.env.PORT || 3000);
 const origin = `http://127.0.0.1:${port}`;
 const mimeTypes = {
   html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8',
+  json: 'application/json; charset=utf-8',
   css: 'text/css; charset=utf-8', jpg: 'image/jpeg', txt: 'text/plain; charset=utf-8',
 };
 
@@ -38,7 +39,7 @@ createServer(async (incoming, outgoing) => {
       return outgoing.end();
     }
     const path = url.pathname === '/' ? '/index.html' : url.pathname;
-    if (!/^\/(?:vendor\/)?[a-z0-9-]+\.(?:html|js|css|jpg|txt)$/.test(path)) {
+    if (!/^\/(?:vendor\/)?[a-z0-9-]+\.(?:html|js|css|jpg|txt|json)$/.test(path)) {
       return await notFound(incoming, outgoing);
     }
     const file = await readFile(new URL(`../dist${path}`, import.meta.url));

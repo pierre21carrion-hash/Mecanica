@@ -62,6 +62,22 @@ do $$ declare key uuid:=current_setting('test.order')::uuid; item text; result j
 end $$;
 
 select set_config('request.jwt.claim.sub','a0000000-0000-4000-8000-000000000001',true);
+do $$ begin
+  if (select total_amount from public.orders where id=current_setting('test.order')::uuid) is distinct from 22.50::numeric then
+    raise exception 'pending extra changed the total';
+  end if;
+end $$;
+select public.market_action('resolver_extra',current_setting('test.order')::uuid,jsonb_build_object('entry_id',current_setting('test.extra'),'state','rechazado'),gen_random_uuid());
+do $$ begin
+  if (select total_amount from public.orders where id=current_setting('test.order')::uuid) is distinct from 22.50::numeric then
+    raise exception 'rejected extra changed the total';
+  end if;
+end $$;
+select set_config('request.jwt.claim.sub','a0000000-0000-4000-8000-000000000002',true);
+select set_config('test.extra',public.market_action('extra',current_setting('test.order')::uuid,
+  '{"title":"Válvula aprobada de prueba","amount":10}',gen_random_uuid())->>'id',true);
+
+select set_config('request.jwt.claim.sub','a0000000-0000-4000-8000-000000000001',true);
 select public.market_action('resolver_extra',current_setting('test.order')::uuid,jsonb_build_object('entry_id',current_setting('test.extra'),'state','aceptado'),gen_random_uuid());
 do $$ begin
   if not exists(select 1 from public.orders where id=current_setting('test.order')::uuid and total_amount=32.50 and platform_fee_amount=5.85

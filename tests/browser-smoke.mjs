@@ -4,13 +4,34 @@ import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { promisify } from 'node:util';
 import { handleOrders } from '../api/orders.mjs';
+import catalog from '../catalog-search.js';
 
 // UI fixtures isolate Auth and Realtime. The optional PG environment exercises the guest order RPCs.
 const { chromium }=await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const run=promisify(execFile);
 const localPg=process.env.APUNTO_BROWSER_PG==='1';
+if (localPg && !['127.0.0.1','localhost','::1'].includes(process.env.PGHOST)) {
+  throw new Error('APUNTO_BROWSER_PG requiere un PostgreSQL local desechable.');
+}
 const encode=value=>`convert_from(decode('${Buffer.from(String(value)).toString('hex')}','hex'),'UTF8')`;
 const psql=async statement=>JSON.parse((await run('psql',['-XqAt','-v','ON_ERROR_STOP=1','-c',`set role anon; ${statement}`])).stdout.trim());
+if (localPg) {
+  const services = await psql('select jsonb_agg(s) from (select id,name,description,category_id from public.services where active) s');
+  const categories = await psql('select jsonb_agg(c) from (select id,name from public.categories where active) c');
+  const queries = ['plomería','plomero','fuga','se tapa el inodoro','desagüe tapado','llave dañada',
+    'electricidad','electricista','cortocircuito','no hay luz','ducha eléctrica','tomacorriente',
+    'limpieza','limpiar departamento','limpieza profunda','lavar carro','lavado de auto','detailing',
+    'batería','no arranca','instalar televisor','repisa','luminaria','cortina'];
+  for (const query of queries) {
+    for (const text of [query,query.normalize('NFD').replace(/\p{M}/gu,'')]) {
+      const { matches, related } = catalog.search(text,services,categories);
+      if (['ducha eléctrica','instalar televisor','cortina'].includes(query)) {
+        assert.equal(matches.length,0,text); assert.ok(related.length,text);
+      } else assert.ok(matches.length,text);
+    }
+  }
+  console.log('Catálogo PostgreSQL local: 24 consultas comprobadas con y sin tildes.');
+}
 const person='11000000-0000-4000-8000-000000000001';
 const provider='12000000-0000-4000-8000-000000000001';
 const jobId='13000000-0000-4000-8000-000000000001';

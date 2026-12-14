@@ -9,3 +9,5 @@ El piloto cubre trabajos pequeños en Quito con el cliente presente. La primera 
 - Ofrecer seguimiento y reclamos por WhatsApp, garantía de mano de obra y términos, privacidad y responsable editables.
 
 Quedan fuera del piloto la aplicación nativa, el mapa en vivo, el pago protegido, las subastas, la remodelación general y el acceso a viviendas sin el cliente presente.
+
+Para habilitar el piloto, revisa los 14 criterios en [ESTADO.md](ESTADO.md), aprueba los datos y condiciones de [confianza.json](confianza.json) y prueba la configuración de la vista previa con un servicio y un profesional verificado. Los números de prueba y los datos semilla sirven para verificar la lógica local.

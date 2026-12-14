@@ -9,7 +9,7 @@ const publicFiles = [
   'index.html', 'admin.html', 'restablecer.html', 'restablecer.js', 'config.js', 'shared.js',
   'app.js', 'catalog-search.js', '404.html', '404.js', 'admin.js', 'style.css', 'customer.css', 'admin.css', 'hero.jpg',
   'market-ui.js', 'market.css', 'workspace.html', 'workspace.js', 'provider.js', 'ops-extended.js',
-  'postular.html', 'postular.js',
+  'postular.html', 'postular.js', 'confianza.html', 'confianza.js', 'confianza.json',
 ];
 if (config.DEMO) publicFiles.push('demo.html','demo.js');
 

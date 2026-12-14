@@ -1,5 +1,37 @@
 # Estado del piloto A Punto
 
+## Fase 5 — resultado del 14 de diciembre de 2026
+
+**Veredicto: no listo para una prueba con clientes reales.** La revisión local cubrió los 14 criterios. Trece pasaron dentro del alcance local. El criterio 10 quedó parcial. El despliegue de prueba y los datos operativos siguen sin comprobarse.
+
+| # | Criterio | Resultado y evidencia |
+| --- | --- | --- |
+| 1 | Compilación, arranque y pruebas | Pasó. Compilación, servidor local y 12 pruebas de Node. |
+| 2 | Búsqueda por problema, con y sin tildes | Pasó. 24 consultas en ambas variantes contra el catálogo sembrado en PostgreSQL. Ducha eléctrica, televisor y cortinas muestran alternativas identificadas, sin afirmar disponibilidad. |
+| 3 | Botones principales con acción o explicación | Pasó en Edge. Buscar funciona durante una caída. Servicios, agenda, urgencia, cotización, seguimiento, cuenta y postulación tienen destino o un estado explicado. |
+| 4 | Urgencia y salida cuando falla el catálogo | Pasó. Edge creó el pedido en PostgreSQL. En la prueba sin conexión conservó los campos y generó un enlace de WhatsApp con configuración de prueba. |
+| 5 | Agenda hasta resumen y confirmación | Pasó en Edge y PostgreSQL. Seleccionó hora, revisó importe y confirmó sin cuenta. |
+| 6 | Cotización con foto y validación | Pasó. Se rechazó una cotización sin foto y una carga no JPEG en SQL. Edge guardó la foto y el pedido en PostgreSQL. |
+| 7 | Seguimiento con clave correcta e incorrecta | Pasó en Edge y PostgreSQL. Una clave de otro pedido y una clave aleatoria no devolvieron datos. |
+| 8 | Postulación queda pendiente | Pasó. Se recorrió el formulario en Edge con respuestas simuladas y se verificaron por separado el registro, la deduplicación y el estado pendiente en PostgreSQL. |
+| 9 | Un cliente no lee pedidos ajenos | Pasó bajo los roles reales de PostgreSQL. |
+| 10 | Profesional no ve trabajos sin asignar | Parcial. Los pedidos privados, direcciones y datos completos están restringidos por asignación. La bandeja heredada de oportunidades permite ver fichas resumidas de solicitudes de cotización elegibles antes de su asignación. |
+| 11 | Extras pendientes o rechazados quedan fuera del total | Pasó en PostgreSQL. El pedido mantuvo USD 22,50 con el extra pendiente y rechazado. Subió a USD 32,50 tras aceptar un extra de prueba de USD 10,00. |
+| 12 | 404 en español con salidas a inicio y WhatsApp | Pasó localmente con estado HTTP 404 y número de prueba. En Vercel y con número oficial, no comprobado. |
+| 13 | Vista móvil sin desbordamiento y menú navegable | Pasó en Edge a 360 y 390 px, con navegación, preguntas frecuentes y flujos principales. iPhone y Android físicos no comprobados. |
+| 14 | Código y build público sin secretos o ejemplos presentados como reales | Pasó la revisión por patrones del código versionable y `dist`. El build de verificación excluye la demo y usa configuración local aislada. Los datos de una base alojada no se auditaron. |
+
+La compilación no activó una vista previa. Las pruebas SQL usaron PostgreSQL 16 aislado con esquemas mínimos de Supabase. Edge usó ese PostgreSQL para pedidos y seguimiento, y respuestas simuladas para cuentas, Realtime y la interfaz de postulaciones. [Pruebas de roles y acceso](supabase/tests/marketplace.sql) · [Recorrido de navegador](tests/browser-smoke.mjs)
+
+### Bloqueos antes de abrir el piloto
+
+- Confirmar WhatsApp oficial, servicios autorizados, precios, profesionales, cobertura y horarios. Publicar el responsable y las condiciones aprobadas de garantía, cancelación, reclamos, privacidad y términos. Completar [confianza.json](confianza.json) y la [configuración de Preview](README.md).
+- Cerrar el acceso a oportunidades de cotización previas a la asignación según el criterio 10. Mantener separados los avisos dirigidos a un profesional y la consulta de pedidos privados.
+- Completar la aprobación de extras con foto y precio para el cliente invitado. La regla del total se probó con el flujo de cliente autenticado. Para pedidos sin cuenta, el seguimiento permite consultar importes, pero aún no ofrece aprobar o rechazar el extra desde el enlace privado.
+- Probar correo, recuperación, 404 y WhatsApp oficial en una vista previa autorizada y repetir el recorrido desde un teléfono real.
+
+La cola de operaciones, el enlace de WhatsApp, la clasificación por palabras clave y el historial de actividad ya tienen soporte en el código. El envío automático de mensajes, recordatorios y solicitudes de reseña queda pendiente de integración y verificación.
+
 ## Fase 4
 
 El registro, el ingreso y la recuperación usan Supabase Auth. La pantalla de recuperación conserva su sesión en memoria y pide confirmar la contraseña. El cliente ve sus pedidos y el profesional sus trabajos asignados. Las postulaciones nuevas se reciben desde `/postular.html`, con cuenta opcional. Cuando se envían desde una cuenta, el titular puede ver su estado en Mi espacio.
@@ -14,7 +46,7 @@ Urgencia, agenda y cotización aceptan contacto sin cuenta. La agenda reserva un
 
 El seguimiento requiere referencia más clave privada, y muestra fecha, profesional cuando se asigna, importe inicial y total cuando aplican. La foto enviada, el contacto y la dirección quedan fuera de la respuesta. El acceso a la foto se limita a operaciones. Las decisiones sobre asignación, precio de la cotización y garantía siguen a cargo de A Punto.
 
-Verificación local con PostgreSQL 16 aislado y esquemas mínimos de Supabase. Se aplicaron las migraciones, se probaron las reglas de pedidos, fotos, rechazo de claves incorrectas y acceso por rol. El navegador usa Auth y Realtime simulados. Queda pendiente verificar Supabase alojado, disponibilidad de profesionales y el número oficial de WhatsApp. Fase 4 sigue pendiente.
+Verificación local con PostgreSQL 16 aislado y esquemas mínimos de Supabase. Se aplicaron las migraciones y se probaron las reglas de pedidos, fotos, rechazo de claves incorrectas y acceso por rol. El navegador usa Auth y Realtime simulados.
 
 ## Fase 2
 
@@ -23,7 +55,3 @@ La rama `fase-2-buscador` parte de `16cbb31`. La búsqueda y sus sugerencias sig
 Pruebas reproducibles con `npm test`, `npm run build` y `node tests/browser-smoke.mjs`. La última requiere Playwright y Edge, o un canal instalado mediante `BROWSER_CHANNEL`. El smoke test simula Supabase por defecto.
 
 Verificado en Edge a 360 px con lecturas del catálogo real: 24 consultas en las variantes con y sin tildes, enlaces compartidos, sugerencias, navegación, preguntas frecuentes y sin desbordamiento horizontal. La prueba simuló una caída del catálogo y verificó que Buscar conserva el texto. Se verificó el HTTP 404 local y la construcción de un enlace de WhatsApp con un número de prueba.
-
-Pendiente de validación en una vista previa autorizada: WhatsApp oficial, disponibilidad y precios, configuración de Supabase, integración de la página 404 con Vercel y los flujos completos del pedido. La Fase 3 cubre los tres pedidos sin cuenta, seguimiento y WhatsApp. La Fase 4 cubre postulación, cuentas y panel. La Fase 5 cubre confianza, documentación y verificación integral.
-
-**Estado de lanzamiento:** pendiente. La búsqueda local no acredita que el piloto esté listo para clientes reales.
