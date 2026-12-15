@@ -694,7 +694,8 @@
     const records = state[state.page];
     const selected = records.find(entry => entry.id === state.selected);
     content.innerHTML = `
-      ${isAdmin() ? `<div class="ops-actions ops-actions-top"><button class="btn primary" type="button" id="ops-new">${esc(entity.newLabel)}</button></div>` : ''}
+      ${isAdmin() ? `<div class="ops-actions ops-actions-top"><button class="btn primary" type="button" id="ops-new">${esc(entity.newLabel)}</button>
+        ${state.page === 'providers' ? '<button class="btn secondary" type="button" id="ops-clear-workers">Borrar todas las fichas</button>' : ''}</div>` : ''}
       <div class="ops-layout">
         <section aria-label="${esc(entity.title)}">
           ${records.length ? `<ul class="ops-queue">${records.map(record => entityRow(record)).join('')}</ul>` : empty(`Todavía no hay registros en ${entity.title.toLowerCase()}.`)}
@@ -704,10 +705,34 @@
         </section>
       </div>`;
     $('#ops-new')?.addEventListener('click', () => selectEntity('new'));
+    $('#ops-clear-workers')?.addEventListener('click', event => clearWorkerCards(event.currentTarget));
     for (const button of content.querySelectorAll('[data-entity]')) {
       button.addEventListener('click', () => selectEntity(button.dataset.entity));
     }
     if (isAdmin() && (selected || state.selected === 'new')) bindEntityForm(entity, selected);
+  }
+
+  async function clearWorkerCards(button) {
+    if (!confirmNavigation()) return;
+    const confirmation = window.prompt(
+      'Se borrarán los perfiles ficticios y se vaciarán las fichas públicas de los trabajadores, incluida la foto vinculada, la bio y las referencias. Los pedidos, cuentas y datos internos se conservan. Escribe BORRAR FICHAS para confirmar.'
+    );
+    if (confirmation !== 'BORRAR FICHAS') return;
+    button.disabled = true;
+    try {
+      const result = await rpc('market_clear_worker_cards',{p_confirmation:confirmation});
+      state.providers = state.providers.map(provider => ({...provider,public_listing:false,bio:'',experience_years:0,
+        avatar:null,public_references:'',service_ids:[]}));
+      if (state.page === 'providers') {
+        state.selected = null;
+        state.saved = `Fichas vaciadas: ${result.profiles_cleared}. Perfiles ficticios borrados: ${result.examples_deleted}.`;
+        renderPage();
+      }
+    } catch (error) {
+      if (state.page === 'providers') showMessage('ops-section-message',error.message,true);
+    } finally {
+      button.disabled = false;
+    }
   }
 
   function entityRow(entity) {

@@ -1,8 +1,24 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import catalog from '../catalog-search.js';
+import { readSettings } from '../server/settings.mjs';
 
 const category = { id: 'plomeria', name: 'Plomería pequeña' };
+
+test('incluye 25 servicios ficticios separados del piloto y los deshabilita en producción', () => {
+  const { exampleGroups, exampleServices, pilotIds } = catalog;
+  assert.deepEqual(exampleGroups.map(group=>group[2].length),[5,5,5,5,5]);
+  assert.equal(new Set(exampleServices.map(s=>s.id)).size,25);
+  assert.ok(exampleServices.every(s=>s.example && !pilotIds.has(s.id) && !Object.hasOwn(s,'base_price')));
+  const examples=exampleGroups.map(([id,name])=>({id,name}));
+  for (const query of ['limpieza profunda','fuga','cortocircuito','instalar televisor','no arranca']) {
+    assert.ok(catalog.search(query,exampleServices,examples).matches.length,query);
+  }
+  const settings={A_PUNTO_CATALOG_EXAMPLES:'1',VERCEL:'1'};
+  assert.equal(readSettings({...settings,VERCEL_ENV:'preview'}).CATALOG_EXAMPLES,true);
+  assert.equal(readSettings({...settings,VERCEL_ENV:'production'}).CATALOG_EXAMPLES,false);
+  assert.equal(readSettings(settings).CATALOG_EXAMPLES,false);
+});
 const rows = [
   ['plo_emergencia','Fuga activa de agua'], ['plo_destape','Destape de desagüe'],
   ['plo_instalacion','Instalación de grifería'], ['ele_emergencia','Pérdida parcial de energía'],

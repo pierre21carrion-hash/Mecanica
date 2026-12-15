@@ -62,6 +62,9 @@ const listing={id:provider,profile_id:person,name:'Equipo de prueba',category_id
   bio:'Servicio a domicilio',weekly_days:[1,2,3,4,5,6],opens_at:'08:00',closes_at:'18:30',status:'verificado',public_listing:true,online:true,
   city:'Quito',zone:'La Carolina',base_rate:30,avatar:'https://example.test/foto.jpg',experience_years:7,
   public_references:'Referencia autorizada de prueba',service_ids:[booked.id],rating:4.5,review_count:2};
+const exampleWorker={id:'19000000-0000-4000-8000-000000000000',name:'Perfil ficticio de prueba',bio:'Descripción ficticia',
+  service_ids:['ejemplo-plomeria-fuga'],experience_years:5,public_references:'Referencia ficticia',example_score:4.6,example:true};
+let examplesCleared = false;
 
 const env={SUPABASE_URL:'http://127.0.0.1:4712',SUPABASE_ANON_KEY:'sb_publishable_browser_fixture'};
 const server=createServer(async (incoming,outgoing)=>{
@@ -92,13 +95,13 @@ const browser=await chromium.launch({channel:process.env.BROWSER_CHANNEL || 'mse
 const exceptions=[];
 const pages=[];
 
-async function open(role,width,path,whatsapp='593990000000') {
+async function open(role,width,path,whatsapp='593990000000',examples=false) {
   const page=await browser.newPage({viewport:{width,height:960}}); pages.push(page);
   page.on('pageerror',error=>exceptions.push(error.message));
   await page.route('https://fonts.googleapis.com/**',route=>route.abort());
   await page.route('https://fonts.gstatic.com/**',route=>route.abort());
   await page.route('https://example.test/**',route=>route.abort());
-  await page.route('**/runtime-config.js',route=>route.fulfill({contentType:'text/javascript',body:`window.A_PUNTO_CONFIG=${JSON.stringify({URL:env.SUPABASE_URL,KEY:env.SUPABASE_ANON_KEY,DEMO:true,SUPPORT_WHATSAPP:whatsapp})}`}));
+  await page.route('**/runtime-config.js',route=>route.fulfill({contentType:'text/javascript',body:`window.A_PUNTO_CONFIG=${JSON.stringify({URL:env.SUPABASE_URL,KEY:env.SUPABASE_ANON_KEY,DEMO:true,SUPPORT_WHATSAPP:whatsapp,CATALOG_EXAMPLES:examples})}`}));
   if (role) await page.addInitScript(({role,person})=>{
     const expires_at=Math.floor(Date.now()/1000)+3600;
     const user={id:person,aud:'authenticated',role:'authenticated',email:`${role}@example.test`};
@@ -119,6 +122,17 @@ async function open(role,width,path,whatsapp='593990000000') {
     }
     if (endpoint==='market_directory') {
       data[endpoint]=listing.public_listing && payload.p_provider===listing.id ? [listing] : [];
+    }
+    if (endpoint==='market_example_workers') {
+      const matches=exampleWorker.service_ids.includes(payload.p_service_id) || payload.p_worker_id===exampleWorker.id;
+      data[endpoint]=matches && !examplesCleared ? [exampleWorker] : [];
+    }
+    if (endpoint==='market_clear_worker_cards') {
+      assert.equal(role,'admin');
+      assert.equal(payload.p_confirmation,'BORRAR FICHAS');
+      examplesCleared=true;
+      listing.public_listing=false;
+      data[endpoint]={profiles_cleared:1,examples_deleted:1};
     }
     if (endpoint==='providers' && route.request().method()==='PATCH') {
       assert.equal(role,'admin');
@@ -431,6 +445,23 @@ try {
   await offline.getByRole('button',{name:'Reintentar solicitud'}).click();
   await offline.getByText('El servicio sigue sin estar disponible. Tus datos se conservan en este formulario.').waitFor();
   assert.equal(await offline.getByLabel('¿Qué necesitas resolver?').inputValue(),'Fuga de prueba');
+  const samples=await open(null,360,'','',true);
+  await samples.getByRole('button',{name:/Plomería pequeña/}).click();
+  assert.equal(await samples.getByRole('link',{name:/Ver detalles de/}).count(),5);
+  await samples.getByRole('link',{name:'Ver detalles de Revisión de fuga de agua'}).click();
+  await samples.getByText('Este servicio es de muestra y no admite reservas.',{exact:false}).waitFor();
+  await samples.getByRole('link',{name:'Ver perfil de Perfil ficticio de prueba'}).click();
+  await samples.getByText('Perfil ficticio. Reservas cerradas.',{exact:true}).waitFor();
+  assert.equal(await samples.getByRole('link',{name:'Reservar',exact:true}).count(),0);
+  await admin.getByRole('button',{name:'Profesionales',exact:true}).click();
+  admin.once('dialog',dialog=>dialog.dismiss());
+  await admin.getByRole('button',{name:'Borrar todas las fichas'}).click();
+  assert.equal(examplesCleared,false);
+  admin.once('dialog',dialog=>dialog.accept('BORRAR FICHAS'));
+  await admin.getByRole('button',{name:'Borrar todas las fichas'}).click();
+  await admin.getByText('Fichas vaciadas: 1. Perfiles ficticios borrados: 1.',{exact:true}).waitFor();
+  await samples.reload();
+  await samples.getByRole('heading',{name:'Perfil no disponible',exact:true}).waitFor();
   for (const page of pages) assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
   assert.deepEqual(exceptions,[]);
   console.log(`Edge: pedidos ${localPg ? 'con API y PostgreSQL local' : 'con fixture HTTP'}, cuentas, recuperación, postulación, revisión y paneles por rol.`);

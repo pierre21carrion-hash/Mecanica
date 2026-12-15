@@ -4,6 +4,8 @@ export function readSettings(env = process.env) {
   const whatsapp = env.SUPPORT_WHATSAPP?.trim() || '';
   const rawCommission = (env.DEFAULT_COMMISSION_PERCENT ?? '18').trim();
   const demo = env.A_PUNTO_DEMO === '1';
+  const catalogExamples = env.A_PUNTO_CATALOG_EXAMPLES === '1' &&
+    (env.VERCEL === '1' ? env.VERCEL_ENV === 'preview' : env.VERCEL_ENV !== 'production');
   if (demo && (!url || env.VERCEL === '1' || !['localhost','127.0.0.1','[::1]'].includes(new URL(url).hostname))) {
     throw new Error('El selector de roles de demostración requiere Supabase local.');
   }
@@ -15,7 +17,8 @@ export function readSettings(env = process.env) {
   }
   const pilotServiceIds = (env.PILOT_SERVICE_IDS ?? '').split(',').map(id => id.trim()).filter(Boolean);
   if (pilotServiceIds.some(id => !/^[a-z0-9_-]+$/.test(id))) throw new Error('PILOT_SERVICE_IDS requiere identificadores separados por comas.');
-  return { URL: url, KEY: key, SUPPORT_WHATSAPP: whatsapp, DEFAULT_COMMISSION_PERCENT: Number(rawCommission), DEMO: demo, PILOT_SERVICE_IDS: pilotServiceIds };
+  return { URL: url, KEY: key, SUPPORT_WHATSAPP: whatsapp, DEFAULT_COMMISSION_PERCENT: Number(rawCommission), DEMO: demo,
+    CATALOG_EXAMPLES: catalogExamples, PILOT_SERVICE_IDS: pilotServiceIds };
 }
 
 function readSupabaseUrl(value) {

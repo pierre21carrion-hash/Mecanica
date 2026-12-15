@@ -6,6 +6,7 @@ const contactWindows = [['manana','Por la mañana'],['tarde','Por la tarde'],['f
 const contactLabel = value => contactWindows.find(([id]) => id === value)?.[1];
 const stepNames = ['Servicio', 'Detalles', 'Ubicación', 'Revisión'];
 const catalogSearch = window.A_PUNTO_SEARCH;
+const catalogGroups = CONFIG.CATALOG_EXAMPLES ? catalogSearch.exampleGroups : catalogSearch.groups;
 const approvedIds = new Set(CONFIG.PILOT_SERVICE_IDS ?? []);
 const canRequest = service => catalogSearch.pilotIds.has(service.id) && (CONFIG.DEMO || approvedIds.has(service.id));
 const categoryIcons = {
@@ -18,9 +19,9 @@ const quitoTime = new Intl.DateTimeFormat('es-EC', {
 });
 
 let customerProfile = null;
-let categories = [];
-let services = [];
-let catalogState = 'loading';
+let categories = CONFIG.CATALOG_EXAMPLES ? catalogGroups.map(([id,name])=>({id,name})) : [];
+let services = CONFIG.CATALOG_EXAMPLES ? catalogSearch.exampleServices : [];
+let catalogState = CONFIG.CATALOG_EXAMPLES ? 'loaded' : 'loading';
 let searchQuery = '';
 let view = 'home';
 let draft;
@@ -65,7 +66,7 @@ function homeCatalog() {
     : catalogState === 'loading'
       ? '<p class="note" role="status">Cargando el catálogo…</p>'
       : '<p class="note">Selecciona un oficio para consultar sus servicios.</p>';
-  return `${note}<div class="customer-category-grid">${catalogSearch.groups.map(([id, name, ids]) => {
+  return `${CONFIG.CATALOG_EXAMPLES ? '<p class="notice">EJEMPLO – DESARROLLO. Catálogo de muestra con reservas cerradas.</p>' : ''}${note}<div class="customer-category-grid">${catalogGroups.map(([id, name, ids]) => {
     const available = catalogState === 'loaded' && services.some(service => ids.includes(service.id) && canRequest(service));
     return `<button type="button" class="customer-category" data-action="pilot-category" data-id="${esc(id)}">
       <span class="customer-category-mark">${ico(categoryIcons[id] || 'box')}${ico('chev')}</span>
@@ -166,6 +167,7 @@ function openHomeSection(hash) {
 }
 
 async function loadCatalog() {
+  if (CONFIG.CATALOG_EXAMPLES) return;
   if (!await ready) {
     catalogState = 'error';
     updateHomeCatalog();
@@ -255,7 +257,7 @@ async function retryRequest(button) {
 function serviceCard(service) {
   const available = canRequest(service);
   return `<article class="panel market-service"><h3>${esc(service.name)}</h3>${available ? serviceFacts(service) :
-    '<p class="note">Disponibilidad y precio por confirmar.</p>'}
+    (service.example ? '<p class="note">EJEMPLO – DESARROLLO</p>' : '<p class="note">Disponibilidad y precio por confirmar.</p>')}
     <div class="actions"><a class="btn secondary" href="${servicePage(service.id)}" aria-label="Ver detalles de ${esc(service.name)}">Ver detalles</a>
     ${available ? serviceModes(service).map(mode => `<button class="btn secondary" type="button"
       data-action="request-service" data-mode="${esc(mode)}" data-id="${esc(service.id)}">${esc(modes[mode])}</button>`).join('') : helpLink(service.name)}</div></article>`;
@@ -287,7 +289,7 @@ function searchCatalog(query, { share = true, focus = true } = {}) {
 }
 
 function showPilotCategory(id) {
-  const group = catalogSearch.groups.find(entry => entry[0] === id);
+  const group = catalogGroups.find(entry => entry[0] === id);
   if (!group) return;
   const [, name, ids] = group;
   const rows = catalogState === 'loaded' ? services.filter(service => ids.includes(service.id)) : [];
@@ -324,6 +326,7 @@ function providerAvatar(person) {
 }
 
 function providerFacts(person) {
+  if (person.example) return `<p class="note">EJEMPLO – DESARROLLO · ${esc(person.experience_years)} años de experiencia ficticia · ${esc(person.example_score)}/5 ilustrativo</p>`;
   const score = person.rating == null || !person.review_count ? 'Sin calificaciones publicadas' :
     `${new Intl.NumberFormat('es-EC',{maximumFractionDigits:1}).format(person.rating)}/5 · ${person.review_count} ${person.review_count === 1 ? 'reseña' : 'reseñas'}`;
   const years = person.experience_years > 0 ? `${person.experience_years} ${person.experience_years === 1 ? 'año' : 'años'} de experiencia` : 'Experiencia por confirmar';
@@ -357,7 +360,8 @@ async function showServicePage(id) {
     <section class="panel catalog-service-intro">
       ${kind ? `<p class="note">${esc(kind.name)}</p>` : ''}
       <h1>${esc(service.name)}</h1>
-      ${canRequest(service) ? serviceFacts(service) : `<p>${esc(service.description)}</p><p class="note">Contratación y precio por confirmar.</p>`}
+      ${service.example ? '<p class="notice">EJEMPLO – DESARROLLO. Este servicio es de muestra y no admite reservas.</p>' :
+        canRequest(service) ? serviceFacts(service) : `<p>${esc(service.description)}</p><p class="note">Contratación y precio por confirmar.</p>`}
       ${canRequest(service) ? `<div class="actions">${serviceModes(service).map(mode => `<button class="btn primary" type="button"
         data-action="request-service" data-mode="${esc(mode)}" data-id="${esc(service.id)}">${esc(modes[mode])}</button>`).join('')}</div>` : ''}
     </section>
@@ -365,16 +369,17 @@ async function showServicePage(id) {
       <section class="panel"><h2>Qué se puede hacer</h2>${infoList(textLines(service.included_work),service.description || 'Alcance detallado pendiente de publicación.')}</section>
       <section class="panel"><h2>Qué queda fuera</h2>${infoList(textLines(service.excluded_work),'Exclusiones pendientes de publicación.')}</section>
     </div>
-    <section aria-labelledby="service-professionals"><h2 id="service-professionals">Profesionales para este servicio</h2>
+    <section aria-labelledby="service-professionals"><h2 id="service-professionals">${service.example ? 'Perfiles ficticios de muestra' : 'Profesionales para este servicio'}</h2>
       <div id="service-providers" class="market-grid" aria-live="polite"><p class="note">Cargando profesionales…</p></div></section>
     ${related.length ? `<section class="panel"><h2>Otros servicios de ${esc(kind?.name || 'este oficio')}</h2>
       <ul class="catalog-info-list">${related.map(item => `<li><a href="${servicePage(item.id)}">${esc(item.name)}</a></li>`).join('')}</ul></section>` : ''}
   </div>`);
   const list = $('#service-providers');
   try {
-    const people = await rpc('market_service_directory',{p_service_id:id});
+    await ready;
+    const people = await rpc(service.example ? 'market_example_workers' : 'market_service_directory',{p_service_id:id});
     list.innerHTML = people.map(person => providerCard(person,id)).join('') ||
-      '<p class="note">Todavía no hay profesionales con una ficha pública para este servicio.</p>';
+      (service.example ? '<p class="note">No hay perfiles de muestra para este servicio.</p>' : '<p class="note">Todavía no hay profesionales con una ficha pública para este servicio.</p>');
   } catch { list.textContent = 'No pudimos cargar los profesionales. Vuelve a abrir esta página para reintentar.'; }
 }
 
@@ -383,7 +388,8 @@ async function showPublicProvider(id, origin) {
   const panel = $('#provider-public');
   try {
     if (!validTrackingToken.test(id)) { panel.innerHTML = '<h1>Perfil no disponible</h1>'; return; }
-    const [person] = await rpc('market_directory', { p_provider: id });
+    const examples = CONFIG.CATALOG_EXAMPLES ? await rpc('market_example_workers',{p_worker_id:id}) : [];
+    const [person] = examples.length ? examples : await rpc('market_directory', { p_provider: id });
     if (!person) { panel.innerHTML = '<h1>Perfil no disponible</h1><p>Esta ficha ya no está publicada.</p>'; return; }
     if (!panel.isConnected) return;
     document.title = `${person.name} · A Punto`;
@@ -393,18 +399,18 @@ async function showPublicProvider(id, origin) {
     panel.innerHTML = `${origin ? `<a class="btn ghost customer-back" href="${servicePage(origin)}">${ico('back')} Volver al servicio</a>` : ''}
       <article class="panel market-profile catalog-provider-header">${providerAvatar(person)}
       <div><h1>${esc(person.name)}</h1><p>${esc(categoryOf(person.category_id)?.name || '')}</p>${providerFacts(person)}
-      <p class="note">${coverage.length ? 'Cobertura: '+esc(coverage.join(', ')) : 'Cobertura por confirmar'}</p>
-      ${customerProfile ? `<button class="btn secondary" data-action="favorite" data-id="${esc(id)}">Alternar favorito</button><p id="favorite-result" role="status"></p>` : ''}</div></article>
+      ${person.example ? '<p class="note">Perfil ficticio. Reservas cerradas.</p>' : `<p class="note">${coverage.length ? 'Cobertura: '+esc(coverage.join(', ')) : 'Cobertura por confirmar'}</p>`}
+      ${customerProfile && !person.example ? `<button class="btn secondary" data-action="favorite" data-id="${esc(id)}">Alternar favorito</button><p id="favorite-result" role="status"></p>` : ''}</div></article>
       <section class="panel"><h2>Sobre el profesional</h2><p class="catalog-bio">${esc(person.bio || 'Biografía pendiente de publicación.')}</p></section>
       <section><h2>Servicios que realiza</h2><div class="market-grid">${offered.map(service =>
         `<article class="panel"><h3>${esc(service.name)}</h3><div class="actions"><a class="btn secondary" href="${servicePage(service.id)}">Ver servicio</a>
           ${canRequest(service) && serviceModes(service).includes('agendado') ? `<a class="btn primary"
           href="?servicio=${encodeURIComponent(service.id)}&amp;profesional=${encodeURIComponent(id)}">Reservar</a>` : ''}</div></article>`).join('') || '<p class="note">Sin servicios publicados.</p>'}</div></section>
       <section class="panel"><h2>Referencias</h2>${infoList(textLines(person.public_references),'Sin referencias publicadas.')}</section>
-      <section><h2>Portafolio y reseñas</h2><div class="market-grid">${[...(person.portfolio ?? []),...(person.reviews ?? [])].map(entry =>
+      ${person.example ? '' : `<section><h2>Portafolio y reseñas</h2><div class="market-grid">${[...(person.portfolio ?? []),...(person.reviews ?? [])].map(entry =>
         `<article class="panel"><h3>${esc(entry.title ?? `${entry.rating} de 5`)}</h3><p>${esc(entry.detail)}</p>
           ${entry.photo ? `<img class="market-portfolio-image" data-portfolio="${esc(entry.photo)}" alt="${esc(entry.title)}" hidden>` : ''}</article>`).join('') ||
-        '<p class="note">Todavía no hay publicaciones.</p>'}</div></section>`;
+        '<p class="note">Todavía no hay publicaciones.</p>'}</div></section>`}`;
     for (const photo of panel.querySelectorAll('[data-portfolio]')) {
       sb.storage.from('market-media').createSignedUrl(photo.dataset.portfolio,120).then(({data})=>{
         if (data?.signedUrl) { photo.src=data.signedUrl; photo.hidden=false; }
