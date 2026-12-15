@@ -31,3 +31,17 @@
 .market-portfolio-image { width:100%; max-height:17rem; object-fit:cover; border-radius:.65rem; }
 .market-card fieldset { margin:1rem 0; border:1px solid var(--line); border-radius:.7rem; }
 .market-checks { display:grid; grid-template-columns:repeat(auto-fit,minmax(8rem,1fr)); gap:.45rem; }
+.catalog-detail { display:grid; gap:1.35rem; }
+.catalog-detail > .customer-back { justify-self:start; }
+.catalog-service-intro, .catalog-provider { display:grid; gap:.75rem; align-content:start; }
+.catalog-provider > .btn { justify-self:start; }
+.catalog-detail h2 { margin-bottom:.6rem; }
+.catalog-provider-header { overflow-wrap:anywhere; }
+.market-avatar { overflow:hidden; }
+.market-avatar img { display:block; width:100%; height:100%; object-fit:cover; }
+.catalog-info-list { list-style:disc; padding-inline-start:1.25rem; margin:.45rem 0; overflow-wrap:anywhere; }
+.catalog-info-list li + li { margin-top:.35rem; }
+.catalog-bio { white-space:pre-line; overflow-wrap:anywhere; }
+@media (max-width:440px) {
+  .catalog-provider-header { flex-direction:column; }
+}

@@ -5,6 +5,7 @@
   const nav = $('#nav');
   const pages = {
     orders: 'Solicitudes',
+    calendar: 'Agenda',
     categories: 'Oficios',
     services: 'Servicios',
     providers: 'Profesionales',
@@ -31,9 +32,21 @@
     queued: false,
     saved: '',
     edit: null,
+    calendarDay: today(),
+    calendarProvider: '',
   };
 
   const isAdmin = () => state.account?.role === 'admin';
+  const usableProvider = provider => provider.profile_id && provider.status !== 'inactivo' &&
+    (CONFIG.DEMO || (!provider.is_demo && !/^equipo demo /i.test(provider.name)));
+  const shiftDay = (day, offset) => {
+    const date = new Date(day + 'T12:00:00Z');
+    date.setUTCDate(date.getUTCDate() + offset);
+    return date.toISOString().slice(0, 10);
+  };
+  const calendarDate = new Intl.DateTimeFormat('es-EC', { timeZone: 'America/Guayaquil', dateStyle: 'full' });
+  const calendarTime = new Intl.DateTimeFormat('es-EC', { timeZone: 'America/Guayaquil', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  const quitoDay = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Guayaquil', year:'numeric', month:'2-digit', day:'2-digit' });
   const listOptions = entries => Object.entries(entries);
   const orderMode = order => order.request_mode || (order.is_emergency ? 'emergencia' : 'agendado');
   const categoryName = id => state.categories.find(category => category.id === id)?.name || id || 'Oficio sin especificar';
@@ -130,8 +143,8 @@
   async function readCatalog() {
     const [categories, services, providers,zones] = await Promise.all([
       allRows(() => sb.from('categories').select('id,name,description,active,commission_pct,questions,sector_group').order('name').order('id')),
-      allRows(() => sb.from('services').select('id,category_id,name,description,active,mode,unit,base_price,price_ceiling,requires_credential,request_modes,extra_fee,duration_minutes,commission_pct').order('name').order('id')),
-      allRows(() => sb.from('providers').select('id,profile_id,name,category_id,secondary_category_ids,city,zone,base_rate,rating,status,phone,whatsapp,commission_pct').order('name').order('id')),
+      allRows(() => sb.from('services').select('id,category_id,name,description,active,mode,unit,base_price,price_ceiling,requires_credential,request_modes,extra_fee,duration_minutes,commission_pct,included_work,excluded_work').order('name').order('id')),
+      allRows(() => sb.from('providers').select('id,profile_id,name,category_id,secondary_category_ids,city,zone,base_rate,status,phone,whatsapp,commission_pct,is_demo,bio,experience_years,avatar,public_listing,coverage,service_ids,public_references').order('name').order('id')),
       marketRows(sb.from('service_zones').select('*').order('name')),
     ]);
     Object.assign(state, { categories, services, providers, zones });
@@ -239,6 +252,7 @@
       else if ($('#ops-system')?.classList.contains('error')) showMessage('ops-system', '');
       renderMetrics();
       if (state.page === 'orders') refreshOrderView();
+      if (state.page === 'calendar') await loadCalendar();
     } catch {
       showMessage('ops-system', 'No se pudo actualizar la lista. Usa Actualizar pedidos para reintentar.', true);
     } finally {
@@ -265,8 +279,98 @@
     const content = $('#ops-content');
     content.setAttribute('aria-label', pages[state.page]);
     if (state.page === 'orders') renderOrders(content);
+    else if (state.page === 'calendar') renderCalendar(content);
     else if (['reports','support','policies','applications'].includes(state.page)) drawOpsExtension(content,state.page,state.account,state.metrics,state.orders);
     else renderEntities(content);
+  }
+
+  function renderCalendar(content) {
+    content.innerHTML = `<div class="panel ops-calendar">
+      <h2>Agenda de visitas</h2>
+      <p class="note">Hora de Quito. Las solicitudes sin cita se coordinan desde Solicitudes.</p>
+      <form id="ops-calendar-filters" class="ops-fields">
+        ${field('Desde', input('day', state.calendarDay, 'type="date" required'))}
+        ${field('Profesional', select('provider', [['','Todos'], ...state.providers.filter(usableProvider).map(p => [p.id,p.name])],state.calendarProvider))}
+      </form>
+      <div class="ops-actions">
+        <button class="btn ghost" type="button" data-week="-7">Semana anterior</button>
+        <button class="btn ghost" type="button" data-week="0">Hoy</button>
+        <button class="btn ghost" type="button" data-week="7">Semana siguiente</button>
+      </div>
+      <div id="ops-calendar-results" aria-live="polite"></div>
+    </div>`;
+    const form = $('#ops-calendar-filters');
+    form.addEventListener('submit', event => event.preventDefault());
+    form.addEventListener('change', () => {
+      if (!form.checkValidity()) return;
+      state.calendarDay = form.elements.day.value;
+      state.calendarProvider = form.elements.provider.value;
+      loadCalendar();
+    });
+    content.querySelector('.ops-calendar').addEventListener('click', event => {
+      const week = event.target.closest('[data-week]');
+      if (week) {
+        const days = Number(week.dataset.week);
+        state.calendarDay = days ? shiftDay(state.calendarDay,days) : today();
+        form.elements.day.value = state.calendarDay;
+        loadCalendar();
+      }
+      const order = event.target.closest('[data-calendar-ref]');
+      if (order) {
+        Object.assign(filters,{ category:'', mode:'', status:'', query:order.dataset.calendarRef, zone:'' });
+        state.page = 'orders';
+        state.offset = 0;
+        state.orders = [];
+        state.total = 0;
+        state.selected = order.dataset.calendarId;
+        renderPage();
+        refreshOrders();
+      }
+    });
+    loadCalendar();
+  }
+
+  async function loadCalendar() {
+    const target = $('#ops-calendar-results');
+    if (!target) return;
+    const { calendarDay: day, calendarProvider: provider } = state;
+    const next = shiftDay(day, 7);
+    target.innerHTML = '<p class="note">Cargando citas…</p>';
+    try {
+      const appointments = await allRows(() => {
+        let query = sb.from('orders').select('id,ref,service,provider_id,zone_id,status,flow_status,scheduled_at,scheduled_end_at')
+          .gte('scheduled_at',day+'T00:00:00-05:00').lt('scheduled_at',next+'T00:00:00-05:00')
+          .neq('status','cancelado').order('scheduled_at').order('id');
+        if (provider) query = query.eq('provider_id',provider);
+        return query;
+      });
+      if (!target.isConnected || day !== state.calendarDay || provider !== state.calendarProvider) return;
+      const groups = new Map();
+      for (const appointment of appointments) {
+        const date = quitoDay.format(new Date(appointment.scheduled_at));
+        if (!groups.has(date)) groups.set(date, []);
+        groups.get(date).push(appointment);
+      }
+      target.innerHTML = Array.from({length:7}, (_,index) => {
+        const date = shiftDay(day,index);
+        const rows = groups.get(date) ?? [];
+        return `<section class="ops-calendar-day"><h3>${esc(calendarDate.format(new Date(date+'T12:00:00Z')))}</h3>
+          ${rows.length ? `<ul class="ops-queue">${rows.map(order => {
+            const professional = state.providers.find(p => p.id === order.provider_id);
+            const start = calendarTime.format(new Date(order.scheduled_at));
+            const end = order.scheduled_end_at ? '–'+calendarTime.format(new Date(order.scheduled_end_at)) : '';
+            const zone = state.zones.find(z => z.id === order.zone_id)?.name;
+            return `<li><button type="button" class="ops-queue-item" data-calendar-ref="${esc(order.ref)}" data-calendar-id="${esc(order.id)}">
+              <b>${esc(start+end)} · ${esc(serviceName(order))}</b>${tag(marketLabel(order.flow_status || order.status))}
+              <span class="ops-queue-meta">${esc([professional?.name || 'Sin asignar',zone,order.ref].filter(Boolean).join(' · '))}</span>
+            </button></li>`;
+          }).join('')}</ul>` : empty('Sin citas')}</section>`;
+      }).join('');
+    } catch {
+      if (target.isConnected && day === state.calendarDay && provider === state.calendarProvider) {
+        target.textContent = 'No se pudo cargar la agenda. Usa Actualizar pedidos para reintentar.';
+      }
+    }
   }
 
   function renderOrders(content) {
@@ -402,8 +506,10 @@
       <p class="note">${esc(paymentLabel(order.payment_status))}</p></article>
     <article class="panel"><h3>Datos de la solicitud</h3><div id="ops-intake" aria-live="polite">Cargando datos…</div></article>
     <article class="panel"><h3>Línea de tiempo</h3><div id="ops-audit" aria-live="polite">Cargando actividad…</div></article>
-    <article class="panel"><h3>Gestionar pedido</h3>${orderForm(order)}</article>`;
+    <article class="panel"><h3>Gestionar pedido</h3>${orderForm(order)}</article>
+    ${appointmentPanel(order, provider)}`;
     bindOrderForm(order);
+    bindAppointment(order);
     const intakePanel = $('#ops-intake');
     rpc('market_staff_intake', { p_order_id: order.id }).then(intake => {
       if (!intakePanel.isConnected) return;
@@ -420,6 +526,51 @@
     const audit=$('#ops-audit');
     rpc('market_audit_order',{p_order_id:order.id})
       .then(rows=>{audit.innerHTML=marketTimeline(rows);}).catch(error=>{audit.textContent=error.message;});
+  }
+
+  function appointmentPanel(order, provider) {
+    if (order.is_emergency || !['nuevo','confirmado'].includes(order.status) || order.payment_status !== 'pendiente') return '';
+    const appointment = order.scheduled_at ? new Date(order.scheduled_at) : null;
+    const scheduledDay = appointment ? quitoDay.format(appointment) : today();
+    return `<article class="panel"><h3>${appointment ? 'Reprogramar visita' : 'Programar visita'}</h3>
+      ${provider && usableProvider(provider) ? `<form id="ops-appointment" class="ops-form">
+        <p class="note">Horario de Quito. La cita se actualiza en el seguimiento y en la agenda de ${esc(provider.name)}.</p>
+        <div class="ops-fields">
+          ${field('Fecha',input('day',scheduledDay,`type="date" min="${today()}" max="${shiftDay(today(),30)}" required`))}
+          ${field('Hora',select('time',[['','Selecciona una hora'], ...['08:00','09:30','11:00','14:00','15:30','17:00'].map(t => [t,t])],appointment ? calendarTime.format(appointment) : '','required'))}
+        </div>
+        <div class="ops-actions"><button class="btn primary" type="submit">Guardar cita</button></div>
+        ${message('ops-appointment-message')}
+      </form>` : '<p class="note">Primero guarda la asignación a un profesional activo con cuenta.</p>'}
+    </article>`;
+  }
+
+  function bindAppointment(order) {
+    const form = $('#ops-appointment');
+    if (!form) return;
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      const edit = state.edit;
+      if (edit.busy) return;
+      if (edit.dirty) {
+        showMessage('ops-appointment-message','Guarda primero los cambios del pedido.',true);
+        return;
+      }
+      const button = form.querySelector('button[type="submit"]');
+      button.disabled = edit.busy = true;
+      try {
+        await rpc('market_schedule_visit',{ p_order_id:order.id, p_updated_at:order.updated_at,
+          p_start:form.elements.day.value+'T'+form.elements.time.value+':00-05:00' });
+        await refreshOrders();
+        state.edit = null;
+        drawOrder();
+        showMessage('ops-appointment-message','Cita guardada.');
+      } catch (error) {
+        showMessage('ops-appointment-message',error.message,true);
+      } finally {
+        button.disabled = edit.busy = false;
+      }
+    });
   }
 
   function statusOptions(order) {
@@ -440,7 +591,7 @@
   function orderForm(order) {
     const canAdjust = order.payment_status === 'pendiente' && order.status !== 'cancelado';
     const providers = state.providers.filter(provider => provider.id === order.provider_id ||
-      (provider.status !== 'inactivo' && [provider.category_id, ...(provider.secondary_category_ids || [])].includes(order.category_id)));
+      (usableProvider(provider) && [provider.category_id, ...(provider.secondary_category_ids || [])].includes(order.category_id)));
     const options = providers.map(provider => [provider.id, `${provider.name}${provider.zone ? ` · ${provider.zone}` : ''}${provider.status === 'inactivo' ? ' (inactivo)' : ''}`]);
     if (!order.scheduled_at || !order.provider_id) options.unshift(['', 'Sin asignar']);
     const statuses = statusOptions(order);
@@ -734,6 +885,8 @@
       ${field('Duración (minutos)', numeric('duration_minutes', record.duration_minutes ?? 60, 480, { required: true, min: 15, step: '1' }))}
       ${field('Comisión del servicio (%)', numeric('commission_pct', record.commission_pct, 100))}
       ${field('Descripción', textarea('description', record.description, 'rows="2" maxlength="500"'), 'ops-field-wide')}
+      ${field('Qué se puede hacer (una tarea por línea)', textarea('included_work', record.included_work, 'rows="4" maxlength="1200"'), 'ops-field-wide')}
+      ${field('Qué queda fuera (una tarea por línea)', textarea('excluded_work', record.excluded_work, 'rows="3" maxlength="1200"'), 'ops-field-wide')}
     </div>
     <p class="note">Deja la comisión vacía para usar la del oficio o la predeterminada de la plataforma.</p>
     <fieldset><legend>Modalidades permitidas</legend><div class="market-checks">${listOptions(modes).map(([key,label])=>
@@ -766,6 +919,8 @@
       extra_fee: Number(data.get('extra_fee')),
       duration_minutes: Number(data.get('duration_minutes')),
       description: String(data.get('description')).trim(),
+      included_work: String(data.get('included_work')).trim(),
+      excluded_work: String(data.get('excluded_work')).trim(),
       active: data.has('active'),
     };
   }
@@ -779,13 +934,29 @@
       ${field('Teléfono', input('phone', record.phone, 'type="tel" maxlength="24"'))}
       ${field('WhatsApp', input('whatsapp', record.whatsapp, 'type="tel" maxlength="24"'))}
       ${field('Tarifa base (USD)', numeric('base_rate', record.base_rate ?? 0, 100000, { required: true }))}
-      ${field('Calificación (sobre 5)', numeric('rating', record.rating, 5))}
       ${field('Estado', select('status', listOptions(providerStates), record.status ?? 'activo'))}
       ${field('Comisión del profesional (%)', numeric('commission_pct', record.commission_pct, 100))}
       ${field('ID de cuenta (UUID, opcional)', input('profile_id', record.profile_id, 'maxlength="36" autocapitalize="none" spellcheck="false"'), 'ops-field-wide')}
     </div>
     <fieldset><legend>Oficios secundarios</legend><div class="ops-checks">${categoryOptions().map(([id, name]) =>
-      `<label><input type="checkbox" name="secondary" value="${esc(id)}" ${(record.secondary_category_ids || []).includes(id) ? 'checked' : ''}> ${esc(name)}</label>`).join('')}</div></fieldset>`;
+      `<label><input type="checkbox" name="secondary" value="${esc(id)}" ${(record.secondary_category_ids || []).includes(id) ? 'checked' : ''}> ${esc(name)}</label>`).join('')}</div></fieldset>
+    <fieldset><legend>Ficha pública</legend>
+      <div class="ops-fields">
+        ${field('Foto pública (URL HTTPS)',input('avatar',record.avatar,'type="url" maxlength="1000" placeholder="https://"'), 'ops-field-wide')}
+        ${field('Biografía',textarea('bio',record.bio,'rows="4" maxlength="1200"'),'ops-field-wide')}
+        ${field('Años de experiencia',numeric('experience_years',record.experience_years ?? 0,65,{step:'1',required:true}))}
+        ${field('Referencias públicas (una por línea)',textarea('public_references',record.public_references,'rows="3" maxlength="1600"'),'ops-field-wide')}
+      </div>
+      <p class="note">Usa una foto autorizada y referencias con permiso de publicación. Omite teléfonos, documentos y direcciones. La calificación se calcula con reseñas publicadas de trabajos pagados.</p>
+      <label class="ops-check"><input type="checkbox" name="public_listing" ${record.public_listing ? 'checked' : ''}> Publicar ficha</label>
+      ${record.id && record.public_listing ? `<p><a href="./?perfil=${encodeURIComponent(record.id)}" target="_blank" rel="noopener noreferrer">Abrir perfil público</a></p>` : ''}
+    </fieldset>
+    <fieldset><legend>Servicios que realiza</legend>
+      <div class="ops-checks">${state.services.filter(s => s.active || (record.service_ids || []).includes(s.id)).map(s =>
+        `<label data-catalog-category="${esc(s.category_id)}"><input type="checkbox" name="service_ids" value="${esc(s.id)}" ${(record.service_ids || []).includes(s.id) ? 'checked' : ''}> ${esc(s.name)}${s.active ? '' : ' (inactivo)'}</label>`).join('')}</div>
+    </fieldset>
+    <fieldset><legend>Sectores de cobertura</legend><div class="ops-checks">${state.zones.map(z =>
+      `<label><input type="checkbox" name="coverage" value="${esc(z.id)}" ${(record.coverage || []).includes(z.id) ? 'checked' : ''}> ${esc(z.name)}</label>`).join('')}</div></fieldset>`;
   }
 
   function providerValues(data) {
@@ -800,6 +971,13 @@
     }
     const secondaries = data.getAll('secondary').filter(id => id !== categoryId);
     if (secondaries.length > 12) throw new Error('Selecciona hasta 12 oficios secundarios.');
+    const serviceIds = data.getAll('service_ids');
+    const avatar = String(data.get('avatar')).trim();
+    const published = data.has('public_listing');
+    if (avatar && !/^https:\/\/[A-Za-z0-9.-]+(?::\d+)?(?:\/|$)/.test(avatar)) throw new Error('Escribe una URL HTTPS directa de la foto.');
+    if (published && (!avatar || !serviceIds.some(id => state.services.find(s => s.id === id)?.active))) {
+      throw new Error('Añade una foto y selecciona un servicio activo antes de publicar la ficha.');
+    }
     return {
       ...baseFields(data),
       profile_id: profileId || null,
@@ -810,8 +988,14 @@
       phone: wa(phone) || null,
       whatsapp: wa(whatsapp) || null,
       base_rate: Number(data.get('base_rate')),
-      rating: nullableNumber(data.get('rating')),
       status: data.get('status'),
+      avatar: avatar || null,
+      bio: String(data.get('bio')).trim(),
+      experience_years: Number(data.get('experience_years')),
+      public_references: String(data.get('public_references')).trim(),
+      service_ids: serviceIds,
+      coverage: data.getAll('coverage'),
+      public_listing: published,
     };
   }
 
@@ -856,9 +1040,16 @@
           input.disabled = input.value === form.elements.category_id.value;
           if (input.disabled) input.checked = false;
         }
+        const allowed = new Set([form.elements.category_id.value, ...new FormData(form).getAll('secondary')]);
+        for (const label of form.querySelectorAll('[data-catalog-category]')) {
+          label.hidden = !allowed.has(label.dataset.catalogCategory);
+          label.querySelector('input').disabled = label.hidden;
+        }
       };
       syncSecondary();
-      form.elements.category_id.addEventListener('change', syncSecondary);
+      form.addEventListener('change', event => {
+        if (['category_id','secondary'].includes(event.target.name)) syncSecondary();
+      });
     } else if (state.page === 'services') {
       const syncUnit = () => {
         const emergencyBase = [...form.elements.unit.options].find(option => option.value === 'emergencia_base');

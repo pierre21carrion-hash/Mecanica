@@ -1,5 +1,17 @@
 # Estado del piloto A Punto
 
+## Fichas del catálogo y del equipo
+
+Cada servicio activo tiene una ficha propia con alcance editable y profesionales vinculados a ese servicio. Operaciones puede editar alcance. Administradores pueden guardar y publicar biografía, foto por URL HTTPS, experiencia, referencias autorizadas, sectores y servicios de cada profesional. El puntaje se calcula con reseñas publicadas de trabajos pagados. [Guía de fichas](README.md#fichas-de-servicios-y-profesionales).
+
+Se comprobó el recorrido móvil de la ficha del servicio a la del profesional y el guardado de campos en el panel. La base local y la de vista previa aprobaron las pruebas de visibilidad, edición por rol, asignación por servicio y cálculo de la calificación.
+
+## Agenda interna
+
+Operaciones puede consultar siete días de citas, filtrar por profesional y abrir el pedido desde la agenda. Desde Solicitudes puede asignar a un profesional con cuenta y programar o mover la visita. El horario guardado aparece en el seguimiento del invitado y en la agenda del profesional. La base rechaza cruces y ediciones con datos desactualizados.
+
+Las pruebas locales comprobaron el permiso de operaciones, el rechazo a un cliente al intentar programar, la visibilidad del profesional asignado y del invitado con clave, y el panel móvil con WhatsApp vacío.
+
 ## Correcciones posteriores a la Fase 5
 
 - La bandeja de profesionales muestra trabajos asignados y ofertas de urgencia dirigidas a la cuenta. Se cerró el listado general de cotizaciones y la acción de ofertar desde él. Las propuestas históricas siguen disponibles para su titular.
@@ -31,8 +43,8 @@ La compilación no activó una vista previa. Las pruebas SQL usaron PostgreSQL 1
 
 ### Bloqueos antes de abrir el piloto
 
-- Confirmar WhatsApp oficial, servicios autorizados, precios, profesionales, cobertura y horarios. Publicar el responsable y las condiciones aprobadas de garantía, cancelación, reclamos, privacidad y términos. Completar [confianza.json](confianza.json) y la [configuración de Preview](README.md).
-- Probar correo, recuperación, 404 y WhatsApp oficial en una vista previa autorizada y repetir el recorrido desde un teléfono real.
+- Confirmar servicios autorizados, precios, profesionales, cobertura y horarios. Publicar el responsable y las condiciones aprobadas de garantía, cancelación, reclamos, privacidad y términos. Completar [confianza.json](confianza.json) y la [configuración de Preview](README.md).
+- Probar correo, recuperación, 404 y agenda en una vista previa autorizada y repetir el recorrido desde un teléfono real. WhatsApp es un complemento opcional.
 
 La cola de operaciones, el enlace de WhatsApp, la clasificación por palabras clave y el historial de actividad ya tienen soporte en el código. El envío automático de mensajes, recordatorios y solicitudes de reseña queda pendiente de integración y verificación.
 

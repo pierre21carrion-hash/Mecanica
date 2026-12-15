@@ -44,7 +44,8 @@ const category={id:'plomeria',name:'Plomería',sector_group:'Hogar y mantenimien
 const categoryRows=localPg ? await psql("select jsonb_agg(c) from (select * from public.categories where id='plomeria') c") : [category];
 const cleaning = {id:'limpieza',name:'Limpieza',questions:[{key:'alcance',label:'Tamaño del inmueble y áreas prioritarias',type:'text',required:true}]};
 const service={id:'plo_emergencia',category_id:'plomeria',name:'Fuga activa de agua',description:'Atención urgente',mode:'emergencia',unit:'emergencia_base',base_price:30,extra_fee:8,price_ceiling:55,duration_minutes:60};
-const booked={...service,id:'plo_instalacion',name:'Instalación de grifería',mode:'agendado',request_modes:['agendado'],unit:'fijo',extra_fee:0};
+const booked={...service,id:'plo_instalacion',name:'Instalación de grifería',mode:'agendado',request_modes:['agendado'],unit:'fijo',extra_fee:0,
+  active:true,included_work:'Instalación de una llave\nPrueba de fugas',excluded_work:'Compra de la grifería'};
 const estimate={...booked,id:'limpieza-3',category_id:'limpieza',name:'Limpieza posterior a mudanza',request_modes:['cotizacion']};
 const appointment=new Date(Date.now()+3*86400000).toISOString().slice(0,10);
 const submitted = new Map();
@@ -55,9 +56,12 @@ const applicationKey = '14000000-0000-4000-8000-000000000001';
 const zones=[{id:'carolina',name:'La Carolina',lat:-.18,lng:-78.48}];
 const quote={base_amount:30,extra_amount:8,subtotal_amount:38,total_amount:38,platform_fee_pct:18,platform_fee_amount:6.84,provider_payout_amount:31.16};
 const order={id:jobId,ref:'QT-BROWSER',service:booked.id,category_id:'plomeria',provider_id:provider,user_id:person,services:{name:booked.name},
-  status:'confirmado',flow_status:'asignado',payment_status:'pendiente',created_at:new Date().toISOString(),request_mode:'agendado',address:'La Carolina',...quote};
+  status:'confirmado',flow_status:'asignado',payment_status:'pendiente',created_at:new Date().toISOString(),updated_at:new Date().toISOString(),
+  scheduled_at:`${appointment}T13:00:00Z`,scheduled_end_at:`${appointment}T14:00:00Z`,request_mode:'agendado',address:'La Carolina',...quote};
 const listing={id:provider,profile_id:person,name:'Equipo de prueba',category_id:'plomeria',secondary_category_ids:[],coverage:['carolina'],
-  bio:'Servicio a domicilio',weekly_days:[1,2,3,4,5,6],opens_at:'08:00',closes_at:'18:30',status:'verificado',public_listing:true,online:true};
+  bio:'Servicio a domicilio',weekly_days:[1,2,3,4,5,6],opens_at:'08:00',closes_at:'18:30',status:'verificado',public_listing:true,online:true,
+  city:'Quito',zone:'La Carolina',base_rate:30,avatar:'https://example.test/foto.jpg',experience_years:7,
+  public_references:'Referencia autorizada de prueba',service_ids:[booked.id],rating:4.5,review_count:2};
 
 const env={SUPABASE_URL:'http://127.0.0.1:4712',SUPABASE_ANON_KEY:'sb_publishable_browser_fixture'};
 const server=createServer(async (incoming,outgoing)=>{
@@ -88,12 +92,13 @@ const browser=await chromium.launch({channel:process.env.BROWSER_CHANNEL || 'mse
 const exceptions=[];
 const pages=[];
 
-async function open(role,width,path) {
+async function open(role,width,path,whatsapp='593990000000') {
   const page=await browser.newPage({viewport:{width,height:960}}); pages.push(page);
   page.on('pageerror',error=>exceptions.push(error.message));
   await page.route('https://fonts.googleapis.com/**',route=>route.abort());
   await page.route('https://fonts.gstatic.com/**',route=>route.abort());
-  await page.route('**/runtime-config.js',route=>route.fulfill({contentType:'text/javascript',body:`window.A_PUNTO_CONFIG=${JSON.stringify({URL:env.SUPABASE_URL,KEY:env.SUPABASE_ANON_KEY,DEMO:true,SUPPORT_WHATSAPP:'593990000000'})}`}));
+  await page.route('https://example.test/**',route=>route.abort());
+  await page.route('**/runtime-config.js',route=>route.fulfill({contentType:'text/javascript',body:`window.A_PUNTO_CONFIG=${JSON.stringify({URL:env.SUPABASE_URL,KEY:env.SUPABASE_ANON_KEY,DEMO:true,SUPPORT_WHATSAPP:whatsapp})}`}));
   if (role) await page.addInitScript(({role,person})=>{
     const expires_at=Math.floor(Date.now()/1000)+3600;
     const user={id:person,aud:'authenticated',role:'authenticated',email:`${role}@example.test`};
@@ -102,13 +107,26 @@ async function open(role,width,path) {
   },{role,person});
   await page.route('http://127.0.0.1:4712/**',async route=>{
     const url=new URL(route.request().url()), endpoint=url.pathname.split('/').at(-1);
-    const payload=route.request().method()==='POST' ? route.request().postDataJSON() : {};
+    const payload=['POST','PATCH'].includes(route.request().method()) ? route.request().postDataJSON() : {};
     const user = { id:person,email:'account@example.test',aud:'authenticated',role:'authenticated' };
     const authToken = `eyJhbGciOiJIUzI1NiJ9.${Buffer.from(JSON.stringify({sub:person,exp:Math.floor(Date.now()/1000)+3600,role:'authenticated'})).toString('base64url')}.c2ln`;
     const data={categories:[...categoryRows,cleaning],services:[service,booked,estimate],service_zones:zones,providers:[listing],orders:[order],market_activity:[],provider_service_rates:[],
       profiles:{id:person,full_name:'Persona de prueba',role:role || 'client',phone:'0991234567'},market_queue:{items:[order],total:1},market_metrics:{orders:1,volume:38,commission:6.84},
       market_opportunities:[],market_audit_order:[],market_action:{state:'aceptado'},market_set_rate:34,market_my_rating:4.7,market_settings:{commission_pct:18,cancellation_hours:2,search_radius_km:20,offer_seconds:120,offer_batch:3,match_order:'distancia'},
       market_price_preview:quote,market_available_slots:[{slot_at:`${appointment}T13:00:00Z`,available:true}]};
+    if (endpoint==='market_service_directory') {
+      data[endpoint]=listing.public_listing && listing.service_ids.includes(payload.p_service_id) ? [listing] : [];
+    }
+    if (endpoint==='market_directory') {
+      data[endpoint]=listing.public_listing && payload.p_provider===listing.id ? [listing] : [];
+    }
+    if (endpoint==='providers' && route.request().method()==='PATCH') {
+      assert.equal(role,'admin');
+      assert.equal(url.searchParams.get('id'),`eq.${listing.id}`);
+      assert.equal(Object.hasOwn(payload,'rating'),false);
+      Object.assign(listing,payload);
+      data[endpoint]=listing;
+    }
     if (url.pathname.startsWith('/auth/')) {
       authCalls.push({endpoint,method:route.request().method(),redirect:url.searchParams.get('redirect_to'),
         passwordChanged:endpoint==='user' && route.request().method()==='PUT'});
@@ -130,6 +148,15 @@ async function open(role,width,path) {
       assert.equal(role,'admin');
       const item=applications.find(entry=>entry.id===payload.p_application_id);
       Object.assign(item,{state:payload.p_state,review_note:payload.p_note});
+      data[endpoint]=null;
+    }
+    if (endpoint==='market_schedule_visit') {
+      assert.equal(role,'admin');
+      assert.equal(payload.p_order_id,order.id);
+      assert.equal(payload.p_updated_at,order.updated_at);
+      order.scheduled_at=new Date(payload.p_start).toISOString();
+      order.scheduled_end_at=new Date(Date.parse(payload.p_start)+3600000).toISOString();
+      order.updated_at=new Date().toISOString();
       data[endpoint]=null;
     }
     if (endpoint==='market_track_order') {
@@ -170,7 +197,7 @@ async function open(role,width,path) {
 }
 
 try {
-  const guest=await open(null,390,'');
+  const guest=await open(null,390,'','');
   await guest.getByText('Selecciona un oficio para consultar sus servicios.').waitFor();
   await guest.getByRole('link',{name:'Ver servicios',exact:true}).click();
   assert.equal(await guest.evaluate(()=>document.activeElement.id),'servicios');
@@ -308,7 +335,7 @@ try {
   const applicant=await open(null,360,'');
   await applicant.getByRole('link',{name:'Postular como profesional'}).click();
   await applicant.getByLabel('Nombre',{exact:true}).fill('Postulante de prueba');
-  await applicant.getByLabel('WhatsApp',{exact:true}).fill('0998675301');
+  await applicant.getByLabel('Teléfono móvil',{exact:true}).fill('0998675301');
   await applicant.getByLabel('Oficio',{exact:true}).selectOption('plomeria');
   await applicant.getByLabel('Sector principal',{exact:true}).selectOption('carolina');
   await applicant.getByLabel('Experiencia',{exact:true}).fill('Experiencia de prueba en reparaciones');
@@ -331,7 +358,41 @@ try {
   await tech.getByRole('button',{name:'Tarifas',exact:true}).click();
   await tech.getByRole('button',{name:'Guardar tarifa'}).click();
   await tech.getByText('Cambios guardados.').waitFor();
-  const admin=await open('admin',1280,'admin.html');
+  const admin=await open('admin',390,'admin.html','');
+  await admin.getByRole('button',{name:'Profesionales',exact:true}).click();
+  await admin.getByRole('button',{name:/Equipo de prueba/}).click();
+  await admin.getByLabel('Biografía',{exact:true}).fill('Experiencia en instalaciones de grifería.');
+  await admin.getByLabel('Años de experiencia',{exact:true}).fill('8');
+  await admin.getByLabel('Referencias públicas (una por línea)',{exact:true}).fill('Referencia publicada con permiso.');
+  assert.equal(await admin.getByLabel('Instalación de grifería',{exact:true}).isChecked(),true);
+  await admin.getByRole('button',{name:'Guardar profesional'}).click();
+  await admin.getByText('Cambios guardados en Equipo de prueba.').waitFor();
+
+  const detail=await open(null,360,`?detalle=${booked.id}`,'');
+  await detail.getByRole('heading',{name:booked.name,exact:true}).waitFor();
+  await detail.getByText('Prueba de fugas',{exact:true}).waitFor();
+  await detail.getByText('Compra de la grifería',{exact:true}).waitFor();
+  await detail.getByText('Referencia publicada con permiso.',{exact:true}).waitFor();
+  await detail.getByText(/8 años de experiencia · 4[,\.]5\/5 · 2 reseñas/).waitFor();
+  assert.equal(await detail.getByRole('img',{name:'Foto de Equipo de prueba'}).getAttribute('src'),listing.avatar);
+  await detail.getByRole('link',{name:'Ver perfil de Equipo de prueba'}).click();
+  await detail.getByRole('heading',{name:'Equipo de prueba',exact:true}).waitFor();
+  await detail.getByText('Experiencia en instalaciones de grifería.',{exact:true}).waitFor();
+  await detail.reload();
+  await detail.getByRole('heading',{name:'Equipo de prueba',exact:true}).waitFor();
+  await detail.getByRole('link',{name:'Volver al servicio'}).click();
+  await detail.getByRole('heading',{name:booked.name,exact:true}).waitFor();
+
+  await admin.getByRole('button',{name:'Agenda',exact:true}).click();
+  await admin.getByRole('heading',{name:'Agenda de visitas'}).waitFor();
+  await admin.getByLabel('Profesional',{exact:true}).selectOption(provider);
+  await admin.getByRole('button',{name:/08:00.*Instalación de grifería/}).click();
+  await admin.getByRole('heading',{name:'Reprogramar visita'}).waitFor();
+  await admin.locator('#ops-appointment').getByLabel('Hora',{exact:true}).selectOption('09:30');
+  await admin.getByRole('button',{name:'Guardar cita'}).click();
+  await admin.getByText('Cita guardada.',{exact:true}).waitFor();
+  await admin.getByRole('button',{name:'Agenda',exact:true}).click();
+  await admin.getByRole('button',{name:/09:30.*Instalación de grifería/}).waitFor();
   await admin.getByRole('button',{name:'Indicadores',exact:true}).click();
   await admin.getByText('Comisión estimada',{exact:true}).waitFor();
   await admin.getByRole('button',{name:'Políticas y comisiones'}).click();
@@ -366,6 +427,9 @@ try {
   await offline.getByLabel('Horario que te sirve').fill('Por la tarde');
   await offline.getByRole('button',{name:'Preparar mensaje'}).click();
   assert.match(await offline.locator('#offline-help a').getAttribute('href'),/Fuga%20de%20prueba/);
+  assert.equal(await offline.getByLabel('¿Qué necesitas resolver?').inputValue(),'Fuga de prueba');
+  await offline.getByRole('button',{name:'Reintentar solicitud'}).click();
+  await offline.getByText('El servicio sigue sin estar disponible. Tus datos se conservan en este formulario.').waitFor();
   assert.equal(await offline.getByLabel('¿Qué necesitas resolver?').inputValue(),'Fuga de prueba');
   for (const page of pages) assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
   assert.deepEqual(exceptions,[]);

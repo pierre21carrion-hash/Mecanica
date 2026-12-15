@@ -29,6 +29,9 @@ let tracking;
 let zones = [];
 let savedAddresses = [];
 const serviceModes = service => service.request_modes ?? [service.mode];
+const servicePage = id => `./?detalle=${encodeURIComponent(id)}`;
+const profilePage = (id, origin) => `./?perfil=${encodeURIComponent(id)}${origin ? '&amp;origen='+encodeURIComponent(origin) : ''}`;
+const textLines = value => (value ?? '').split('\n').map(line => line.trim()).filter(Boolean);
 
 const activeService = () => services.find(service => service.id === draft.serviceId);
 const categoryOf = id => categories.find(category => category.id === id);
@@ -80,7 +83,7 @@ function helpLink(topic = '') {
   const message = topic ? `Hola, necesito ayuda de A Punto con ${topic}.` : 'Hola, necesito ayuda con A Punto.';
   const link = whatsappLink(CONFIG.SUPPORT_WHATSAPP, message);
   return link ? `<a class="btn secondary" href="${esc(link)}" target="_blank" rel="noopener noreferrer">Consultar por WhatsApp</a>`
-    : '<p class="note">WhatsApp de A Punto pendiente de habilitar.</p>';
+    : '';
 }
 
 function searchForm(query = '') {
@@ -102,10 +105,9 @@ function updateSuggestions() {
 
 function showHome(options) {
   const url = new URL(location.href);
-  if (url.searchParams.has('buscar')) {
-    url.searchParams.delete('buscar');
-    history.replaceState(null, '', url);
-  }
+  for (const key of ['buscar','detalle','perfil','origen','servicio','profesional']) url.searchParams.delete(key);
+  if (url.href !== location.href) history.replaceState(null, '', url);
+  document.title = 'A Punto · Servicios a domicilio en Quito';
   display('home', `
     <section class="customer-hero" aria-labelledby="customer-title">
       <div class="hero-visual">
@@ -171,7 +173,7 @@ async function loadCatalog() {
   }
   const [groupResult, serviceResult, zoneResult] = await Promise.all([
     sb.from('categories').select('id,name,description,questions,sector_group').eq('active', true).order('name'),
-    sb.from('services').select('id,category_id,name,description,mode,unit,base_price,extra_fee,duration_minutes,request_modes,price_ceiling,requires_credential')
+    sb.from('services').select('id,category_id,name,description,mode,unit,base_price,extra_fee,duration_minutes,request_modes,price_ceiling,requires_credential,included_work,excluded_work')
       .eq('active', true).order('name'),
     sb.from('service_zones').select('id,name,lat,lng').order('name'),
   ]);
@@ -189,7 +191,7 @@ async function loadCatalog() {
   updateHomeCatalog();
 }
 
-function begin(mode, categoryId = '', { serviceId = '', providerId = '', address = '', zone = '' } = {}) {
+function begin(mode, categoryId = '', { serviceId = '', providerId = '', address = '', zone = '', initialNote = '' } = {}) {
   if (catalogState !== 'loaded' || (mode && !services.some(service => canRequest(service) && serviceModes(service).includes(mode)))) {
     showOfflineRequest(mode);
     return;
@@ -198,7 +200,7 @@ function begin(mode, categoryId = '', { serviceId = '', providerId = '', address
   const firstMode = services.flatMap(service => service.category_id === categoryId && canRequest(service) ? serviceModes(service) : []);
   draft = {
     step: 0, mode: mode || (firstMode.includes('agendado') ? 'agendado' : firstMode[0] ?? 'agendado'), categoryId, serviceId,
-    details: {}, address, zone, providerId, coupon: '', lat: null, lng: null, date: '', scheduledAt: '', slots: [], slotState: '', contactWindow: '',
+    details: {}, initialNote, address, zone, providerId, coupon: '', lat: null, lng: null, date: '', scheduledAt: '', slots: [], slotState: '', contactWindow: '',
     name: customerProfile?.full_name ?? '', phone: customerProfile?.phone ?? '',
     requestId: crypto.randomUUID(), quote: null, busy: false, error: '',
   };
@@ -211,22 +213,51 @@ function showOfflineRequest(mode) {
   const title = modes[mode] ?? 'Solicitar servicio';
   display('offline-request', `<section class="customer-narrow customer-view">${backHome()}<div class="panel">
     <h1>${esc(title)}</h1>
-    <p class="notice">Por ahora no podemos registrar el pedido en línea. Puedes preparar un mensaje para el equipo.</p>
+    <p class="notice">Por ahora no podemos registrar este pedido. Puedes reintentar desde aquí.</p>
     <form data-form="offline-request" data-mode="${esc(mode ?? '')}">
       <label class="field"><span>¿Qué necesitas resolver?</span><textarea name="problem" minlength="3" maxlength="300" required></textarea></label>
       <label class="field"><span>Sector de Quito</span><input name="sector" maxlength="80" required></label>
       <label class="field"><span>Horario que te sirve</span><input name="when" maxlength="80" required></label>
-      <button class="btn primary" type="submit">Preparar mensaje</button>
+      <div class="actions">
+        <button class="btn primary" type="button" data-action="retry-request">Reintentar solicitud</button>
+        ${CONFIG.SUPPORT_WHATSAPP ? '<button class="btn secondary" type="submit">Preparar mensaje</button>' : ''}
+      </div>
     </form>
+    <p id="offline-status" class="note" role="status"></p>
     <div id="offline-help" aria-live="polite">${helpLink(title)}</div>
   </div></section>`);
+}
+
+async function retryRequest(button) {
+  const form = button.form;
+  const status = $('#offline-status');
+  const mode = form.dataset.mode;
+  button.disabled = true;
+  status.textContent = 'Consultando disponibilidad…';
+  try {
+    await loadCatalog();
+    if (!form.isConnected) return;
+    if (catalogState !== 'loaded' || !services.some(service => canRequest(service) && (!mode || serviceModes(service).includes(mode)))) {
+      status.textContent = 'El servicio sigue sin estar disponible. Tus datos se conservan en este formulario.';
+      return;
+    }
+    const { problem, sector, when } = form.elements;
+    const initialNote = [problem.value.trim(), sector.value.trim() && 'Sector: '+sector.value.trim(),
+      when.value.trim() && 'Horario preferido: '+when.value.trim()].filter(Boolean).join('\n');
+    begin(mode,'',{ initialNote });
+  } catch {
+    if (status.isConnected) status.textContent = 'No pudimos consultar el catálogo. Puedes volver a reintentar.';
+  } finally {
+    button.disabled = false;
+  }
 }
 
 function serviceCard(service) {
   const available = canRequest(service);
   return `<article class="panel market-service"><h3>${esc(service.name)}</h3>${available ? serviceFacts(service) :
     '<p class="note">Disponibilidad y precio por confirmar.</p>'}
-    <div class="actions">${available ? serviceModes(service).map(mode => `<button class="btn secondary" type="button"
+    <div class="actions"><a class="btn secondary" href="${servicePage(service.id)}" aria-label="Ver detalles de ${esc(service.name)}">Ver detalles</a>
+    ${available ? serviceModes(service).map(mode => `<button class="btn secondary" type="button"
       data-action="request-service" data-mode="${esc(mode)}" data-id="${esc(service.id)}">${esc(modes[mode])}</button>`).join('') : helpLink(service.name)}</div></article>`;
 }
 
@@ -245,6 +276,7 @@ function searchCatalog(query, { share = true, focus = true } = {}) {
   if (!searchQuery) return;
   if (share) {
     const url = new URL(location.href);
+    for (const key of ['detalle','perfil','origen']) url.searchParams.delete(key);
     url.searchParams.set('buscar', searchQuery);
     url.hash = '';
     history.replaceState(null, '', url);
@@ -274,38 +306,111 @@ async function showCategory(id) {
   const list = $('#market-providers');
   try {
     const people = await rpc('market_directory', { p_category: id });
-    list.innerHTML = people.map(person => `<article class="panel"><h3>${esc(person.name)}</h3><p class="note">${esc(person.bio)}</p>
-      <p>${esc(person.rating ?? 'Sin calificaciones')}${person.status === 'verificado' ? ' · Verificado' : ''}</p>
-      <button class="btn secondary" data-action="public-provider" data-id="${esc(person.id)}">Ver perfil</button></article>`).join('') ||
+    list.innerHTML = people.map(person => providerCard(person)).join('') ||
       '<p class="note">Todavía no hay perfiles públicos para este oficio.</p>';
   } catch (error) { list.textContent = error.message; }
 }
 
-async function showPublicProvider(id) {
+function infoList(lines, emptyText) {
+  return lines.length ? `<ul class="catalog-info-list">${lines.map(line => `<li>${esc(line)}</li>`).join('')}</ul>`
+    : `<p class="note">${esc(emptyText)}</p>`;
+}
+
+function providerAvatar(person) {
+  const avatar = /^https:\/\/[A-Za-z0-9.-]+(?::\d+)?(?:\/|$)/.test(person.avatar ?? '') ? person.avatar : '';
+  return `<span class="market-avatar">${avatar
+    ? `<img src="${esc(avatar)}" alt="Foto de ${esc(person.name)}" width="72" height="72" loading="lazy" referrerpolicy="no-referrer">`
+    : `<span aria-hidden="true">${esc(person.name.slice(0,2).toUpperCase())}</span>`}</span>`;
+}
+
+function providerFacts(person) {
+  const score = person.rating == null || !person.review_count ? 'Sin calificaciones publicadas' :
+    `${new Intl.NumberFormat('es-EC',{maximumFractionDigits:1}).format(person.rating)}/5 · ${person.review_count} ${person.review_count === 1 ? 'reseña' : 'reseñas'}`;
+  const years = person.experience_years > 0 ? `${person.experience_years} ${person.experience_years === 1 ? 'año' : 'años'} de experiencia` : 'Experiencia por confirmar';
+  return `<p class="note">${esc(years)} · ${esc(score)}${person.status === 'verificado' ? ' · Verificado' : ''}</p>`;
+}
+
+function providerCard(person, origin) {
+  const references = textLines(person.public_references).slice(0,2);
+  return `<article class="panel market-card catalog-provider">
+    <div class="market-profile">${providerAvatar(person)}
+      <div><h3>${esc(person.name)}</h3>${providerFacts(person)}</div>
+    </div>
+    ${references.length ? `<div><h4>Referencias</h4>${infoList(references,'')}</div>` : '<p class="note">Sin referencias publicadas</p>'}
+    <a class="btn secondary" href="${profilePage(person.id,origin)}" aria-label="Ver perfil de ${esc(person.name)}">Ver perfil</a>
+  </article>`;
+}
+
+async function showServicePage(id) {
+  const service = services.find(item => item.id === id);
+  if (!service) {
+    display('service-detail', `<section class="customer-view">${backHome()}
+      <h1>${catalogState === 'error' ? 'El catálogo no está disponible por ahora' : 'Servicio no disponible'}</h1>
+      <p>Vuelve al inicio para consultar otros servicios.</p></section>`);
+    return;
+  }
+  document.title = `${service.name} · A Punto`;
+  const kind = categoryOf(service.category_id);
+  const related = services.filter(item => item.id !== service.id && item.category_id === service.category_id).slice(0,8);
+  display('service-detail', `<div class="customer-view catalog-detail">
+    <a class="btn ghost customer-back" href="./#servicios">${ico('back')} Ver servicios</a>
+    <section class="panel catalog-service-intro">
+      ${kind ? `<p class="note">${esc(kind.name)}</p>` : ''}
+      <h1>${esc(service.name)}</h1>
+      ${canRequest(service) ? serviceFacts(service) : `<p>${esc(service.description)}</p><p class="note">Contratación y precio por confirmar.</p>`}
+      ${canRequest(service) ? `<div class="actions">${serviceModes(service).map(mode => `<button class="btn primary" type="button"
+        data-action="request-service" data-mode="${esc(mode)}" data-id="${esc(service.id)}">${esc(modes[mode])}</button>`).join('')}</div>` : ''}
+    </section>
+    <div class="market-grid catalog-scope">
+      <section class="panel"><h2>Qué se puede hacer</h2>${infoList(textLines(service.included_work),service.description || 'Alcance detallado pendiente de publicación.')}</section>
+      <section class="panel"><h2>Qué queda fuera</h2>${infoList(textLines(service.excluded_work),'Exclusiones pendientes de publicación.')}</section>
+    </div>
+    <section aria-labelledby="service-professionals"><h2 id="service-professionals">Profesionales para este servicio</h2>
+      <div id="service-providers" class="market-grid" aria-live="polite"><p class="note">Cargando profesionales…</p></div></section>
+    ${related.length ? `<section class="panel"><h2>Otros servicios de ${esc(kind?.name || 'este oficio')}</h2>
+      <ul class="catalog-info-list">${related.map(item => `<li><a href="${servicePage(item.id)}">${esc(item.name)}</a></li>`).join('')}</ul></section>` : ''}
+  </div>`);
+  const list = $('#service-providers');
+  try {
+    const people = await rpc('market_service_directory',{p_service_id:id});
+    list.innerHTML = people.map(person => providerCard(person,id)).join('') ||
+      '<p class="note">Todavía no hay profesionales con una ficha pública para este servicio.</p>';
+  } catch { list.textContent = 'No pudimos cargar los profesionales. Vuelve a abrir esta página para reintentar.'; }
+}
+
+async function showPublicProvider(id, origin) {
   display('professional', `<section class="customer-view">${backHome()}<div id="provider-public" aria-live="polite">Cargando perfil…</div></section>`);
   const panel = $('#provider-public');
   try {
+    if (!validTrackingToken.test(id)) { panel.innerHTML = '<h1>Perfil no disponible</h1>'; return; }
     const [person] = await rpc('market_directory', { p_provider: id });
-    if (!person) { panel.textContent = 'Este perfil ya no está disponible.'; return; }
-    const offered = services.filter(service => [person.category_id,...person.secondary_category_ids].includes(service.category_id));
-    panel.innerHTML = `<article class="panel market-profile"><span class="market-avatar" aria-hidden="true">${esc(person.name.slice(0,2).toUpperCase())}</span>
-      <div><h1>${esc(person.name)}</h1><p>${esc(person.bio)}</p><p>${esc(person.experience_years)} años de experiencia · ${esc(person.rating ?? 'Sin calificaciones')}
-      ${person.status === 'verificado' ? ' · Verificado' : ''}${person.rating >= 4.7 ? ' · Destacado' : ''}${person.online ? ' · En línea' : ''}</p>
-      <p class="note">${esc(person.coverage.map(key => zones.find(zone => zone.id === key)?.name ?? key).join(', '))}</p>
+    if (!person) { panel.innerHTML = '<h1>Perfil no disponible</h1><p>Esta ficha ya no está publicada.</p>'; return; }
+    if (!panel.isConnected) return;
+    document.title = `${person.name} · A Punto`;
+    const offered = services.filter(service => (person.service_ids ?? []).includes(service.id));
+    const coverage = (person.coverage ?? []).map(key => zones.find(zone => zone.id === key)?.name).filter(Boolean);
+    panel.classList.add('catalog-detail');
+    panel.innerHTML = `${origin ? `<a class="btn ghost customer-back" href="${servicePage(origin)}">${ico('back')} Volver al servicio</a>` : ''}
+      <article class="panel market-profile catalog-provider-header">${providerAvatar(person)}
+      <div><h1>${esc(person.name)}</h1><p>${esc(categoryOf(person.category_id)?.name || '')}</p>${providerFacts(person)}
+      <p class="note">${coverage.length ? 'Cobertura: '+esc(coverage.join(', ')) : 'Cobertura por confirmar'}</p>
       ${customerProfile ? `<button class="btn secondary" data-action="favorite" data-id="${esc(id)}">Alternar favorito</button><p id="favorite-result" role="status"></p>` : ''}</div></article>
-      <h2 class="market-section-title">Reserva directa</h2><div class="market-grid">${offered.filter(s => serviceModes(s).includes('agendado')).map(service =>
-        `<article class="panel"><h3>${esc(service.name)}</h3>${serviceFacts(service)}<a class="btn primary"
-          href="?servicio=${encodeURIComponent(service.id)}&amp;profesional=${encodeURIComponent(id)}">Reservar</a></article>`).join('') || 'Consulta las modalidades del oficio.'}</div>
-      <h2 class="market-section-title">Portafolio y reseñas</h2><div class="market-grid">${[...person.portfolio,...person.reviews].map(entry =>
+      <section class="panel"><h2>Sobre el profesional</h2><p class="catalog-bio">${esc(person.bio || 'Biografía pendiente de publicación.')}</p></section>
+      <section><h2>Servicios que realiza</h2><div class="market-grid">${offered.map(service =>
+        `<article class="panel"><h3>${esc(service.name)}</h3><div class="actions"><a class="btn secondary" href="${servicePage(service.id)}">Ver servicio</a>
+          ${canRequest(service) && serviceModes(service).includes('agendado') ? `<a class="btn primary"
+          href="?servicio=${encodeURIComponent(service.id)}&amp;profesional=${encodeURIComponent(id)}">Reservar</a>` : ''}</div></article>`).join('') || '<p class="note">Sin servicios publicados.</p>'}</div></section>
+      <section class="panel"><h2>Referencias</h2>${infoList(textLines(person.public_references),'Sin referencias publicadas.')}</section>
+      <section><h2>Portafolio y reseñas</h2><div class="market-grid">${[...(person.portfolio ?? []),...(person.reviews ?? [])].map(entry =>
         `<article class="panel"><h3>${esc(entry.title ?? `${entry.rating} de 5`)}</h3><p>${esc(entry.detail)}</p>
           ${entry.photo ? `<img class="market-portfolio-image" data-portfolio="${esc(entry.photo)}" alt="${esc(entry.title)}" hidden>` : ''}</article>`).join('') ||
-        '<p class="note">Todavía no hay publicaciones.</p>'}</div>`;
+        '<p class="note">Todavía no hay publicaciones.</p>'}</div></section>`;
     for (const photo of panel.querySelectorAll('[data-portfolio]')) {
       sb.storage.from('market-media').createSignedUrl(photo.dataset.portfolio,120).then(({data})=>{
         if (data?.signedUrl) { photo.src=data.signedUrl; photo.hidden=false; }
       });
     }
-  } catch (error) { panel.textContent = error.message; }
+  } catch { panel.textContent = 'No pudimos cargar esta ficha. Vuelve a abrir la página para reintentar.'; }
 }
 
 function draftServices() {
@@ -390,7 +495,7 @@ function questionsForm() {
     <form id="request-form" data-form="details">
       ${questions.map(questionInput).join('')}
       <label class="field"><span>${photoRequired ? 'Describe el trabajo que quieres cotizar' : 'Cuéntanos el problema (opcional)'}</span>
-        <textarea name="notes" rows="3" maxlength="1000" ${photoRequired ? 'required minlength="10"' : ''}>${esc(draft.details.notes)}</textarea>
+        <textarea name="notes" rows="3" maxlength="1000" ${photoRequired ? 'required minlength="10"' : ''}>${esc(draft.details.notes ?? draft.initialNote)}</textarea>
       </label>
       <label class="field"><span>${photoRequired ? 'Foto del trabajo (obligatoria)' : 'Foto del problema (opcional)'}</span>
         <input type="file" name="photo" accept="image/jpeg,image/png,image/webp" ${photoRequired && !draft.photo ? 'required' : ''}></label>
@@ -447,7 +552,7 @@ function locationForm() {
       </select></label>`}
       <div class="field-grid">
         <label class="field"><span>Nombre de contacto</span><input name="name" autocomplete="name" value="${esc(draft.name)}" minlength="2" maxlength="100" required></label>
-        <label class="field"><span>Teléfono o WhatsApp</span><input name="phone" type="tel" autocomplete="tel" value="${esc(draft.phone)}"
+        <label class="field"><span>Teléfono de contacto</span><input name="phone" type="tel" autocomplete="tel" value="${esc(draft.phone)}"
           placeholder="099 123 4567" minlength="7" maxlength="25" required></label>
       </div>
       ${zones.length ? '' : '<p class="notice">Por ahora no podemos consultar los sectores.</p>' + helpLink(activeService().name)}
@@ -655,7 +760,7 @@ function showConfirmation() {
     <div class="panel">
       <span class="customer-success-symbol">${ico('check')}</span>
       <h1>Recibimos tu solicitud</h1>
-      <p class="note">${esc(serviceName)} · El equipo revisará la solicitud y se pondrá en contacto contigo.</p>
+      <p class="note">${esc(serviceName)} · Consulta la fecha de tu cita y los cambios del pedido en el seguimiento.</p>
       ${result.photo_attached ? '<p class="note">Foto recibida por el equipo de A Punto.</p>' : ''}
       <div class="customer-ref"><span>Referencia del pedido</span><strong>${esc(result.ref)}</strong></div>
       <div class="customer-order-heading"><span>Estado del servicio</span>${orderStatus(result.flow_status || result.status)}</div>
@@ -668,7 +773,7 @@ function showConfirmation() {
       <div class="actions">
         ${result.tracking_token ? button('Ver seguimiento', 'track-confirmation', 'primary') : '<a class="btn primary" href="workspace.html">Abrir mis pedidos</a>'}
         ${result.tracking_token ? button('Copiar enlace de seguimiento', 'copy-tracking') : ''}
-        ${support ? `<a class="btn secondary" href="${esc(support)}" target="_blank" rel="noopener noreferrer">${ico('chat')} WhatsApp</a>` : '<p class="note">WhatsApp de A Punto pendiente de habilitar.</p>'}
+        ${support ? `<a class="btn secondary" href="${esc(support)}" target="_blank" rel="noopener noreferrer">${ico('chat')} Ayuda por WhatsApp</a>` : ''}
         ${button('Volver al inicio', 'home', 'ghost')}
       </div>
     </div>
@@ -999,6 +1104,7 @@ document.addEventListener('click', event => {
     case 'home': showHome(); break;
     case 'home-section': openHomeSection(control.hash); break;
     case 'reload': catalogState = 'loading'; updateHomeCatalog(); loadCatalog(); break;
+    case 'retry-request': retryRequest(control); break;
     case 'schedule': begin('agendado'); break;
     case 'quote-request': begin('cotizacion'); break;
     case 'emergency': begin('emergencia'); break;
@@ -1134,13 +1240,16 @@ customerApp.addEventListener('submit', event => {
 async function startCustomer() {
   if (CONFIG.DEMO) $('#nav').insertAdjacentHTML('beforeend','<a href="demo.html" class="btn secondary">Modo demo</a>');
   const params = new URLSearchParams(location.hash.slice(1));
+  const url = new URLSearchParams(location.search);
   const ref = params.get('ref');
   const token = params.get('clave');
   if (ref && token) {
     history.replaceState(null, '', location.pathname + location.search);
     showTracking(ref, token);
+  } else if (url.has('detalle') || url.has('perfil')) {
+    display('public-loading','<section class="customer-view"><p role="status">Cargando información…</p></section>',{focus:false});
   } else {
-    const sharedQuery = new URLSearchParams(location.search).get('buscar')?.trim();
+    const sharedQuery = url.get('buscar')?.trim();
     if (sharedQuery) searchCatalog(sharedQuery, { share: false, focus: false });
     else {
       showHome({ focus: false });
@@ -1153,7 +1262,6 @@ async function startCustomer() {
   if (link) {
     footer.href = link;
     footer.hidden = false;
-    $('#customer-support-pending').hidden = true;
   }
   if (client) {
     profile().then(me => {
@@ -1170,8 +1278,12 @@ async function startCustomer() {
     });
   }
   await loadCatalog();
+  if (view === 'public-loading') {
+    if (url.has('perfil')) await showPublicProvider(url.get('perfil'),url.get('origen'));
+    else await showServicePage(url.get('detalle'));
+    return;
+  }
   if (!ref && view === 'home' && catalogState === 'loaded') {
-    const url = new URLSearchParams(location.search);
     const service = services.find(item => item.id === url.get('servicio'));
     if (service && canRequest(service)) begin(serviceModes(service)[0], service.category_id, { serviceId: service.id,
       providerId: url.get('profesional') || '', address: url.get('direccion') || '', zone: url.get('sector') || '' });

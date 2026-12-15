@@ -226,12 +226,18 @@
 .ops-actions { display: flex; flex-wrap: wrap; gap: .55rem; align-items: center; }
 .ops-actions .btn { width: auto; }
 .ops-actions-top { margin-bottom: .75rem; }
+.ops-calendar { display: grid; gap: .85rem; }
+.ops-calendar-day { border-top: 1px solid var(--line); padding: .85rem 0; }
+.ops-calendar-day h3 { margin-bottom: .55rem; }
+.ops-calendar-day ul { margin-bottom: 0; }
+.ops-calendar-day .ops-empty { border: 0; margin: 0; padding: 0; }
 .ops-form { display: grid; gap: 1rem; }
 .ops-form fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
 .ops-form fieldset legend { margin-bottom: .4rem; font-weight: 700; }
 .ops-checks { display: flex; flex-wrap: wrap; gap: .4rem .8rem; }
 .ops-check, .ops-checks label { display: inline-flex; align-items: center; gap: .35rem; min-height: 2rem; }
 .ops-check input, .ops-checks input { flex: none; accent-color: var(--ops-accent); }
+.ops-checks label[hidden] { display: none; }
 .ops-question { display: grid; gap: .65rem; padding: .75rem; border: 1px solid var(--line); border-radius: .65rem; }
 .ops-question-range { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .8rem; }
 .ops-question-range[hidden] { display: none; }

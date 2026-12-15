@@ -167,7 +167,7 @@ function whatsappLink(phone, message = '') {
 function supportContact(message = 'Hola, necesito ayuda con A Punto.') {
   const link = whatsappLink(CONFIG.SUPPORT_WHATSAPP, message);
   return link ? `<a href="${esc(link)}" class="btn secondary" target="_blank" rel="noopener noreferrer">Consultar por WhatsApp</a>`
-    : '<p class="note">WhatsApp de A Punto pendiente de habilitar.</p>';
+    : '';
 }
 
 function mapsLink(order) {

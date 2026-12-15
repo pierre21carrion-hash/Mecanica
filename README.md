@@ -6,22 +6,29 @@ Para revisar el piloto, instala Node.js 24, ejecuta `npm ci` y después `npm run
 
 - Edita [confianza.json](confianza.json) y vuelve a compilar. La ruta `/confianza.html` muestra el texto de cada campo. Un valor `null` deja visible el estado pendiente en español. El archivo es público y solo debe contener información autorizada para publicación.
 - Completa con datos confirmados quién responde por A Punto, RUC, domicilio, cobertura, horario, condiciones y plazo de la garantía, cancelación y reprogramación, atención de reclamos, términos y aviso de privacidad. Revisa el alcance, los destinatarios y la retención de datos con el responsable antes de aceptar clientes. [Protección de datos personales en Ecuador](https://www.registrospublicos.gob.ec/marco-legal-protege-tus-datos/) · [Ley Orgánica de Defensa del Consumidor](https://www.produccion.gob.ec/wp-content/uploads/2025/03/LEY-ORGANICA-DE-DEFENSA-DEL-CONSUMIDOR_2022_02_11.pdf)
-- Configura `SUPPORT_WHATSAPP` con el número oficial, y `PILOT_SERVICE_IDS` con los servicios revisados. Compara esos IDs con las filas activas, sus precios y la disponibilidad de profesionales verificados.
-- Repite las pruebas en una vista previa autorizada. Comprueba también correo de alta y recuperación, WhatsApp oficial y el 404 desde Vercel.
+- Configura `PILOT_SERVICE_IDS` con los servicios revisados. Compara esos IDs con las filas activas, sus precios y la disponibilidad de profesionales verificados. `SUPPORT_WHATSAPP` habilita un enlace opcional de atención.
+- Repite las pruebas en una vista previa autorizada. Comprueba correo de alta y recuperación, la agenda, el seguimiento y el 404 desde Vercel.
 
 ### Configuración de la vista previa del piloto
 
 1. En un Supabase de pruebas activo, verifica las migraciones y habilita el Data API para `public`. Mantén `market_private` fuera de los esquemas expuestos.
 2. En Authentication → URL Configuration, añade la URL de prueba y su ruta `/restablecer.html` a las redirecciones permitidas.
-3. En Vercel → proyecto de pruebas → Settings → Environment Variables, selecciona **Preview**. Define `SUPABASE_URL` y `SUPABASE_ANON_KEY` del Supabase de pruebas. Usa la clave pública Publishable o anon. Define el WhatsApp oficial en `SUPPORT_WHATSAPP`, incluida la numeración `593`. Usa `.env.local` para la configuración equivalente en tu equipo.
+3. En Vercel → proyecto de pruebas → Settings → Environment Variables, selecciona **Preview**. Define `SUPABASE_URL` y `SUPABASE_ANON_KEY` del Supabase de pruebas. Usa la clave pública Publishable o anon. Si quieres mostrar el enlace de apoyo por WhatsApp, define `SUPPORT_WHATSAPP` con el número en formato `593`. Usa `.env.local` para la configuración equivalente en tu equipo.
 4. Define en `PILOT_SERVICE_IDS` los IDs de servicios con persona disponible, zona y precio revisados, separados por comas. Vacío muestra servicios reconocidos para consulta y reserva su contratación en la interfaz. Esta variable es pública y controla la presentación del catálogo.
-5. Con aprobación de Pierre, despliega la rama de trabajo como Preview. Comprueba allí el arranque, las rutas desconocidas, el enlace a WhatsApp y los flujos con cuentas y pedidos de prueba.
+5. Con aprobación de Pierre, despliega la rama de trabajo como Preview. Comprueba allí el arranque, las rutas desconocidas y los flujos con cuentas y pedidos de prueba con `SUPPORT_WHATSAPP` vacío.
 
 Marketplace de oficios y servicios profesionales a domicilio en el Distrito Metropolitano de Quito. Evoluciona el prototipo Auto Asistencia e incluye reserva directa, propuestas comparables, emergencias, visitas técnicas y proyectos. El catálogo inicial reúne 41 oficios y 169 servicios de vehículos, hogar, construcción, técnicos especializados, tecnología y consultoría.
 
 **Pagos: fuera del alcance de esta fase**. Los importes, comisiones y ganancias son estimaciones. Operaciones mantiene las banderas de cobro interno/manual y el cliente coordina el pago con el profesional.
 
 ## Arquitectura y accesos
+
+### Fichas de servicios y profesionales
+
+- Desde **Operaciones → Servicios**, edita **Qué se puede hacer** y **Qué queda fuera** con una tarea por línea. Cada servicio activo tiene una ficha compartible en `/?detalle=ID`.
+- En **Operaciones → Profesionales**, carga la biografía, años de experiencia, referencias autorizadas y el enlace HTTPS directo de la foto. Elige los servicios concretos y los sectores. Guarda como borrador o marca **Publicar ficha**. El enlace `/?perfil=UUID` abre la página pública.
+- El directorio de cada servicio muestra los profesionales publicados que lo tienen seleccionado y cumplen el requisito de acreditación del servicio. El puntaje sale de reseñas publicadas de trabajos pagados. Los datos de contacto y cuenta se quedan en operaciones.
+- Aplica `20261214221000_catalog_profiles.sql` antes de servir estas fichas. Ejecuta `supabase/tests/catalog_profiles.sql` en la base de pruebas. Para volver atrás, sirve la versión anterior de la web y conserva los campos de fichas. Si además debes restaurar el directorio anterior, recupera la definición de `market_private.public_directory(text,text,uuid)` de la migración `20261127000003_operaciones_marketplace.sql` en una nueva migración.
 
 HTML, CSS y JavaScript sirven el catálogo, el espacio de cuenta y operaciones. Node.js empaqueta el sitio para Vercel. `/api/orders` conserva el contrato de creación y delega precios, descuentos, permisos y reservas a PostgreSQL. Supabase Auth identifica la cuenta. RLS controla filas y archivos. Realtime notifica cambios en pedidos y actividad.
 
@@ -183,7 +190,15 @@ Aplica `20261214205023_managed_quotes_guest_extras.sql` después de pedidos de i
 
 Para un trabajo en progreso, el profesional asignado adjunta una foto JPEG reducida, el motivo y el precio del extra. El cliente invitado abre la foto desde Seguimiento y aprueba o rechaza con su referencia y clave. La base valida pedido y precio, registra la decisión y añade el importe una sola vez. Prueba el flujo con `supabase/tests/guest_extras.sql` y la prueba de navegador contra PostgreSQL local.
 
-Antes de promover en Vercel, verifica el historial real del Supabase del proyecto, aplica solo las migraciones faltantes y prueba en una vista previa. Confirma que `PILOT_SERVICE_IDS` y `SUPPORT_WHATSAPP` estén configurados. Para revertir la web usa el despliegue anterior. Conserva la tabla de fotos, los pedidos y las decisiones ya registradas.
+Antes de promover en Vercel, verifica el historial real del Supabase del proyecto, aplica solo las migraciones faltantes y prueba en una vista previa. Confirma que `PILOT_SERVICE_IDS` esté configurado. Para revertir la web usa el despliegue anterior. Conserva la tabla de fotos, los pedidos y las decisiones ya registradas.
+
+### Agenda de operaciones
+
+En `/admin.html` abre **Agenda** para ver siete días desde la fecha elegida y filtrar por profesional. Para una solicitud sin cita, abre **Solicitudes**, guarda la asignación a un profesional activo con cuenta y usa **Programar visita**. Desde un pedido ya agendado puedes usar **Reprogramar visita** mientras esté recibido o confirmado y pendiente de cobro. Las urgencias en curso se coordinan en **Solicitudes**. Los horarios son de Quito.
+
+La agenda del profesional y el seguimiento del invitado leen la cita del pedido. El sistema comprueba cobertura, jornada, bloqueos, disponibilidad y cambios simultáneos antes de guardar. Registra el cambio y genera la notificación interna. WhatsApp agrega un enlace de ayuda cuando se configura.
+
+Aplica `20261214212000_operations_appointments.sql` antes de servir esta versión. Ejecuta `supabase/tests/operations_appointments.sql` con `psql -v ON_ERROR_STOP=1` en una base de pruebas con las migraciones aplicadas. Para retroceder, vuelve al frontend anterior y conserva las citas guardadas. Si hace falta retirar la escritura nueva, elimina el trigger `orders_check_appointment_reassignment` de `public.orders`, el RPC `public.market_schedule_visit(uuid,timestamptz,timestamptz)` y ambas funciones nuevas de `market_private` en una migración posterior.
 
 Regenera el archivo acumulado con `npm run sql:sync` al añadir una migración.
 

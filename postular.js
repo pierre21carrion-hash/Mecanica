@@ -34,7 +34,7 @@ applicationForm.addEventListener('submit', async event => {
   payload.accepted_rules = applicationForm.elements.accepted_rules.checked;
   payload.whatsapp = wa(payload.whatsapp);
   if (!/^5939[0-9]{8}$/.test(payload.whatsapp)) {
-    applicationStatus.textContent = 'Escribe un número móvil ecuatoriano para contactarte por WhatsApp.';
+    applicationStatus.textContent = 'Escribe un número móvil ecuatoriano válido.';
     applicationForm.elements.whatsapp.focus();
     return;
   }
