@@ -144,7 +144,7 @@
     const [categories, services, providers,zones] = await Promise.all([
       allRows(() => sb.from('categories').select('id,name,description,active,commission_pct,questions,sector_group').order('name').order('id')),
       allRows(() => sb.from('services').select('id,category_id,name,description,active,mode,unit,base_price,price_ceiling,requires_credential,request_modes,extra_fee,duration_minutes,commission_pct,included_work,excluded_work').order('name').order('id')),
-      allRows(() => sb.from('providers').select('id,profile_id,name,category_id,secondary_category_ids,city,zone,base_rate,status,phone,whatsapp,commission_pct,is_demo,bio,experience_years,avatar,public_listing,coverage,service_ids,public_references').order('name').order('id')),
+      allRows(() => sb.from('providers').select('id,profile_id,name,category_id,secondary_category_ids,city,zone,base_rate,status,phone,whatsapp,commission_pct,is_demo,bio,experience_years,experience_summary,avatar,public_listing,coverage,service_ids,public_references').order('name').order('id')),
       marketRows(sb.from('service_zones').select('*').order('name')),
     ]);
     Object.assign(state, { categories, services, providers, zones });
@@ -721,7 +721,7 @@
     button.disabled = true;
     try {
       const result = await rpc('market_clear_worker_cards',{p_confirmation:confirmation});
-      state.providers = state.providers.map(provider => ({...provider,public_listing:false,bio:'',experience_years:0,
+      state.providers = state.providers.map(provider => ({...provider,public_listing:false,bio:'',experience_years:0,experience_summary:'',
         avatar:null,public_references:'',service_ids:[]}));
       if (state.page === 'providers') {
         state.selected = null;
@@ -970,6 +970,7 @@
         ${field('Foto pública (URL HTTPS)',input('avatar',record.avatar,'type="url" maxlength="1000" placeholder="https://"'), 'ops-field-wide')}
         ${field('Biografía',textarea('bio',record.bio,'rows="4" maxlength="1200"'),'ops-field-wide')}
         ${field('Años de experiencia',numeric('experience_years',record.experience_years ?? 0,65,{step:'1',required:true}))}
+        ${field('Dónde y en qué ha trabajado',textarea('experience_summary',record.experience_summary,'rows="4" maxlength="1600"'),'ops-field-wide')}
         ${field('Referencias públicas (una por línea)',textarea('public_references',record.public_references,'rows="3" maxlength="1600"'),'ops-field-wide')}
       </div>
       <p class="note">Usa una foto autorizada y referencias con permiso de publicación. Omite teléfonos, documentos y direcciones. La calificación se calcula con reseñas publicadas de trabajos pagados.</p>
@@ -1017,6 +1018,7 @@
       avatar: avatar || null,
       bio: String(data.get('bio')).trim(),
       experience_years: Number(data.get('experience_years')),
+      experience_summary: String(data.get('experience_summary')).trim(),
       public_references: String(data.get('public_references')).trim(),
       service_ids: serviceIds,
       coverage: data.getAll('coverage'),

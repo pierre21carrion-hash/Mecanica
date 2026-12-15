@@ -5,6 +5,7 @@ const model = { person:null, provider:null, orders:[], entries:[], zones:[], cat
 let working = false;
 let refreshing = false;
 const workspaceUrl = new URLSearchParams(location.search);
+let jumpToReview = workspaceUrl.has('pedido');
 const workspaceTabs = { pedidos:'Pedidos', guardados:'Guardados', notificaciones:'Notificaciones', alta:'Postulación' };
 const entryKinds = { direccion:'Direcciones', vehiculo:'Vehículos', propiedad:'Propiedades', favorito:'Favoritos', recurrente:'Servicios recurrentes' };
 
@@ -15,7 +16,7 @@ const zoneLabel = key => model.zones.find(zone => zone.id === key)?.name ?? 'Qui
 const orderState = order => order.flow_status || ({ nuevo:'solicitado', confirmado:'asignado', en_proceso:'en_progreso' }[order.status] ?? order.status);
 const workspaceForm = (action,key,body,label,hidden={}) => `<form data-op="${esc(action)}" data-key="${esc(key ?? '')}">
   ${Object.entries(hidden).map(([name,value]) => marketInput(name,'type="hidden"',value)).join('')}${body}${marketButton(label,'secondary')}</form>`;
-const collapsible = (title,form) => `<details class="market-form-toggle"><summary>${esc(title)}</summary>${form}</details>`;
+const collapsible = (title,form,open=false) => `<details class="market-form-toggle"${open ? ' open' : ''}><summary>${esc(title)}</summary>${form}</details>`;
 const entryAction = (op,item,label,data={}) => workspaceForm(op,item.order_id,'',label,{ entry_id:item.id,...data });
 const mediaInput = (label,imagesOnly) => marketField(label,`<input name="file" type="file" accept="${imagesOnly ? 'image/jpeg,image/png,image/webp' : 'image/jpeg,image/png,image/webp,application/pdf'}" required>`);
 
@@ -80,6 +81,8 @@ function orderDetail(order) {
   const byKind = kind => activity.filter(entry => entry.kind===kind);
   const state = orderState(order);
   const client = !model.provider;
+  const reviewed = byKind('resena').some(entry => entry.owner_id === model.person.id);
+  const canReview = client && order.status === 'completado' && order.payment_status === 'pagado_al_profesional' && order.provider_id;
   const amend = client && order.payment_status==='pendiente' && ['nuevo','confirmado','en_camino'].includes(order.status);
   const date = order.scheduled_at ? `<p>${esc(fdate(order.scheduled_at))}</p>` : '';
   const reason = marketField('Motivo',marketInput('detail','required minlength="3" maxlength="500"'));
@@ -103,8 +106,10 @@ function orderDetail(order) {
     ${amend ? collapsible('Cancelar pedido',workspaceForm('cancelar',order.id,reason,'Confirmar cancelación')) : ''}
     ${amend && order.provider_id && !order.is_emergency ? collapsible('Reprogramar cita',workspaceForm('reprogramar',order.id,
       marketField('Nueva fecha y hora de Quito',marketInput('start','type="datetime-local" required'))+reason,'Confirmar horario')) : ''}
-    ${order.status==='completado' ? collapsible('Calificar servicio',workspaceForm('resena',order.id,
-      marketField('Calificación',marketInput('amount','type="number" required min="1" max="5"'))+marketField('Comentario',marketNote()),'Publicar reseña')) : ''}
+    ${canReview ? reviewed ? '<p class="note">Ya enviaste una reseña por este trabajo.</p>' :
+      collapsible('Calificar al profesional',workspaceForm('resena',order.id,
+        marketField('Calificación',marketSelect('amount',[['','Elige de 1 a 5'],['5','5 · Excelente'],['4','4 · Buena'],['3','3 · Regular'],['2','2 · Mala'],['1','1 · Muy mala']],'','required aria-label="Calificación"'))+
+        marketField('Comentario (opcional)',marketNote()),'Enviar reseña'),workspaceUrl.get('pedido')===order.id) : ''}
     ${client ? collapsible('Soporte o garantía',workspaceForm('ticket',order.id,
       marketField('Asunto',marketInput('title','required maxlength="140"'))+marketField('Describe el problema',marketNote()),'Abrir ticket')) : ''}
     ${client && ['en_progreso','completado','calificado'].includes(state) ? collapsible('Reportar una disputa',workspaceForm('incidencia',order.id,
@@ -180,6 +185,14 @@ function renderWorkspace() {
       data-tab="${id}" type="button" ${id===model.tab ? 'aria-current="page"' : ''}>${esc(label)}</button>`).join('')}</nav>
     <p id="workspace-note" role="status" class="note">${esc(model.notice)}</p><div class="market-section">${sections[model.tab]()}</div>`;
   if (model.tab === 'alta') showMyApplication($('#my-application'));
+  if (jumpToReview && model.active === workspaceUrl.get('pedido')) {
+    const score = workspace.querySelector('[data-op="resena"] select');
+    if (score) {
+      jumpToReview = false;
+      score.focus({preventScroll:true});
+      score.scrollIntoView({block:'center'});
+    }
+  }
 }
 
 function fieldValues(data) {
@@ -217,7 +230,7 @@ workspace.addEventListener('submit',async event => {
     } else if (action==='tarifa') await rpc('market_set_rate',{p_service_id:payload.data.service_id,p_amount:payload.amount});
     else if (action==='reservar_recurrencia') await rpc('market_recurrence',{p_template:payload.entry_id,p_slot:payload.start,p_request_id:requestId});
     else await marketAction(action,key,payload,requestId);
-    model.notice='Cambios guardados.';
+    model.notice=action==='resena' ? 'Reseña enviada para revisión.' : 'Cambios guardados.';
     await loadWorkspace();
   } catch (error) {
     $('#workspace-note').textContent=error.message;
@@ -265,6 +278,7 @@ async function openWorkspace() {
       return;
     }
     model.tab=workspaceUrl.get('tab') || 'pedidos';
+    model.active=workspaceUrl.get('pedido') || '';
     const [zones,categories,providers]=await Promise.all([
       marketRows(sb.from('service_zones').select('*').order('name')),
       marketRows(sb.from('categories').select('id,name').eq('active',true).order('name')),

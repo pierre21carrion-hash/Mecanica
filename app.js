@@ -6,12 +6,11 @@ const contactWindows = [['manana','Por la mañana'],['tarde','Por la tarde'],['f
 const contactLabel = value => contactWindows.find(([id]) => id === value)?.[1];
 const stepNames = ['Servicio', 'Detalles', 'Ubicación', 'Revisión'];
 const catalogSearch = window.A_PUNTO_SEARCH;
-const catalogGroups = CONFIG.CATALOG_EXAMPLES ? catalogSearch.exampleGroups : catalogSearch.groups;
+const catalogGroups = catalogSearch.groups;
 const approvedIds = new Set(CONFIG.PILOT_SERVICE_IDS ?? []);
 const canRequest = service => catalogSearch.pilotIds.has(service.id) && (CONFIG.DEMO || approvedIds.has(service.id));
 const categoryIcons = {
-  mecanica: 'mec', detailing: 'det', plomeria: 'drop',
-  electricidad: 'pulse', contratistas: 'layers',
+  limpieza: 'box', plomeria: 'drop', electricidad: 'pulse', instalaciones: 'layers', auto: 'car',
 };
 const validTrackingToken = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const quitoTime = new Intl.DateTimeFormat('es-EC', {
@@ -19,9 +18,11 @@ const quitoTime = new Intl.DateTimeFormat('es-EC', {
 });
 
 let customerProfile = null;
-let categories = CONFIG.CATALOG_EXAMPLES ? catalogGroups.map(([id,name])=>({id,name})) : [];
-let services = CONFIG.CATALOG_EXAMPLES ? catalogSearch.exampleServices : [];
-let catalogState = CONFIG.CATALOG_EXAMPLES ? 'loaded' : 'loading';
+let categories = [];
+let services = [];
+let catalogState = 'loading';
+let catalogLoading;
+let nextRequest;
 let searchQuery = '';
 let view = 'home';
 let draft;
@@ -30,7 +31,9 @@ let tracking;
 let zones = [];
 let savedAddresses = [];
 const serviceModes = service => service.request_modes ?? [service.mode];
-const servicePage = id => `./?detalle=${encodeURIComponent(id)}`;
+const groupPage = (id, section = '') => `./?categoria=${encodeURIComponent(id)}${section}`;
+const groupsFor = rows => catalogGroups.filter(([id,,ids]) =>
+  rows.some(service => ids.includes(service.id) || catalogSearch.groupInfo[id].categories.includes(service.category_id)));
 const profilePage = (id, origin) => `./?perfil=${encodeURIComponent(id)}${origin ? '&amp;origen='+encodeURIComponent(origin) : ''}`;
 const textLines = value => (value ?? '').split('\n').map(line => line.trim()).filter(Boolean);
 
@@ -60,18 +63,14 @@ function display(newView, html, { focus = true } = {}) {
   }
 }
 
+function groupCard([id,name]) {
+  return `<a class="customer-category" href="${groupPage(id)}">
+    <span class="customer-category-mark">${ico(categoryIcons[id])}${ico('chev')}</span>
+    <strong>${esc(name)}</strong><span class="note">Ver profesionales</span></a>`;
+}
+
 function homeCatalog() {
-  const note = catalogState === 'error'
-    ? '<p class="notice" role="status">Por ahora no podemos consultar los servicios.</p>' + helpLink() + button('Recargar catálogo', 'reload')
-    : catalogState === 'loading'
-      ? '<p class="note" role="status">Cargando el catálogo…</p>'
-      : '<p class="note">Selecciona un oficio para consultar sus servicios.</p>';
-  return `${CONFIG.CATALOG_EXAMPLES ? '<p class="notice">EJEMPLO – DESARROLLO. Catálogo de muestra con reservas cerradas.</p>' : ''}${note}<div class="customer-category-grid">${catalogGroups.map(([id, name, ids]) => {
-    const available = catalogState === 'loaded' && services.some(service => ids.includes(service.id) && canRequest(service));
-    return `<button type="button" class="customer-category" data-action="pilot-category" data-id="${esc(id)}">
-      <span class="customer-category-mark">${ico(categoryIcons[id] || 'box')}${ico('chev')}</span>
-      <strong>${esc(name)}</strong><span class="note">${available ? 'Ver servicios' : 'Disponibilidad por confirmar'}</span></button>`;
-  }).join('')}</div>`;
+  return `<div class="customer-category-grid">${catalogGroups.map(groupCard).join('')}</div>`;
 }
 
 function updateHomeCatalog() {
@@ -106,7 +105,9 @@ function updateSuggestions() {
 
 function showHome(options) {
   const url = new URL(location.href);
-  for (const key of ['buscar','detalle','perfil','origen','servicio','profesional']) url.searchParams.delete(key);
+  if (!options?.preserveLocation) {
+    for (const key of ['buscar','categoria','detalle','perfil','origen','servicio','profesional','modalidad']) url.searchParams.delete(key);
+  }
   if (url.href !== location.href) history.replaceState(null, '', url);
   document.title = 'A Punto · Servicios a domicilio en Quito';
   display('home', `
@@ -166,8 +167,12 @@ function openHomeSection(hash) {
   heading?.scrollIntoView({ block: 'start' });
 }
 
-async function loadCatalog() {
-  if (CONFIG.CATALOG_EXAMPLES) return;
+function loadCatalog() {
+  catalogLoading ??= fetchCatalog().finally(() => { catalogLoading = undefined; });
+  return catalogLoading;
+}
+
+async function fetchCatalog() {
   if (!await ready) {
     catalogState = 'error';
     updateHomeCatalog();
@@ -193,7 +198,13 @@ async function loadCatalog() {
   updateHomeCatalog();
 }
 
-function begin(mode, categoryId = '', { serviceId = '', providerId = '', address = '', zone = '', initialNote = '' } = {}) {
+async function begin(mode, categoryId = '', { serviceId = '', providerId = '', providerName = '', address = '', zone = '', initialNote = '' } = {}) {
+  if (catalogState === 'loading') {
+    const screen = customerApp.firstElementChild;
+    const intent = nextRequest = {};
+    await loadCatalog();
+    if (nextRequest !== intent || customerApp.firstElementChild !== screen) return;
+  }
   if (catalogState !== 'loaded' || (mode && !services.some(service => canRequest(service) && serviceModes(service).includes(mode)))) {
     showOfflineRequest(mode);
     return;
@@ -202,7 +213,7 @@ function begin(mode, categoryId = '', { serviceId = '', providerId = '', address
   const firstMode = services.flatMap(service => service.category_id === categoryId && canRequest(service) ? serviceModes(service) : []);
   draft = {
     step: 0, mode: mode || (firstMode.includes('agendado') ? 'agendado' : firstMode[0] ?? 'agendado'), categoryId, serviceId,
-    details: {}, initialNote, address, zone, providerId, coupon: '', lat: null, lng: null, date: '', scheduledAt: '', slots: [], slotState: '', contactWindow: '',
+    details: {}, initialNote, address, zone, providerId, providerName, coupon: '', lat: null, lng: null, date: '', scheduledAt: '', slots: [], slotState: '', contactWindow: '',
     name: customerProfile?.full_name ?? '', phone: customerProfile?.phone ?? '',
     requestId: crypto.randomUUID(), quote: null, busy: false, error: '',
   };
@@ -254,23 +265,16 @@ async function retryRequest(button) {
   }
 }
 
-function serviceCard(service) {
-  const available = canRequest(service);
-  return `<article class="panel market-service"><h3>${esc(service.name)}</h3>${available ? serviceFacts(service) :
-    (service.example ? '<p class="note">EJEMPLO – DESARROLLO</p>' : '<p class="note">Disponibilidad y precio por confirmar.</p>')}
-    <div class="actions"><a class="btn secondary" href="${servicePage(service.id)}" aria-label="Ver detalles de ${esc(service.name)}">Ver detalles</a>
-    ${available ? serviceModes(service).map(mode => `<button class="btn secondary" type="button"
-      data-action="request-service" data-mode="${esc(mode)}" data-id="${esc(service.id)}">${esc(modes[mode])}</button>`).join('') : helpLink(service.name)}</div></article>`;
-}
-
 function searchResults(query) {
   if (catalogState !== 'loaded') return `<p class="notice" role="status">${catalogState === 'loading' ?
     'Estamos consultando el catálogo…' : 'Por ahora no podemos comprobar qué servicios están disponibles.'}</p>
     ${helpLink(query)}${catalogState === 'error' ? button('Recargar catálogo', 'reload') : ''}`;
   const { matches, related } = catalogSearch.search(query, services, categories);
-  if (matches.length) return `<div class="market-grid">${matches.map(serviceCard).join('')}</div>`;
+  const found = groupsFor(matches);
+  if (found.length) return `<div class="customer-category-grid">${found.map(groupCard).join('')}</div>`;
+  const alternatives = groupsFor(related);
   return `<p class="notice">Todavía no ofrecemos un servicio para esta búsqueda.</p>${helpLink(query)}
-    ${related.length ? `<h2>Servicios relacionados</h2><div class="market-grid">${related.map(serviceCard).join('')}</div>` : ''}`;
+    ${alternatives.length ? `<h2>Servicios relacionados</h2><div class="customer-category-grid">${alternatives.map(groupCard).join('')}</div>` : ''}`;
 }
 
 function searchCatalog(query, { share = true, focus = true } = {}) {
@@ -278,7 +282,7 @@ function searchCatalog(query, { share = true, focus = true } = {}) {
   if (!searchQuery) return;
   if (share) {
     const url = new URL(location.href);
-    for (const key of ['detalle','perfil','origen']) url.searchParams.delete(key);
+    for (const key of ['categoria','detalle','perfil','origen']) url.searchParams.delete(key);
     url.searchParams.set('buscar', searchQuery);
     url.hash = '';
     history.replaceState(null, '', url);
@@ -288,29 +292,67 @@ function searchCatalog(query, { share = true, focus = true } = {}) {
   updateSuggestions();
 }
 
-function showPilotCategory(id) {
+function showGroup(id, focusTeam = false) {
   const group = catalogGroups.find(entry => entry[0] === id);
-  if (!group) return;
+  if (!group) {
+    display('catalog', `<section class="customer-view"><h1>Servicio no disponible</h1><a class="btn secondary" href="./#servicios">Ver servicios</a></section>`);
+    return;
+  }
   const [, name, ids] = group;
-  const rows = catalogState === 'loaded' ? services.filter(service => ids.includes(service.id)) : [];
-  display('catalog', `<section class="customer-view">${backHome()}<h1>${esc(name)}</h1>
-    ${rows.length ? `<div class="market-grid">${rows.map(serviceCard).join('')}</div>` :
-      '<p class="notice">Por ahora no podemos confirmar servicios para esta categoría.</p>'}
-    ${helpLink(name)}</section>`);
+  const { description,capabilities,categories:offices } = catalogSearch.groupInfo[id];
+  document.title = `${name} · A Punto`;
+  display('catalog', `<div class="customer-view catalog-detail group-detail">
+    <a class="btn ghost customer-back" href="./#servicios">${ico('back')} Todos los servicios</a>
+    <section class="panel catalog-service-intro group-intro">
+      <span class="customer-category-mark" aria-hidden="true">${ico(categoryIcons[id])}</span>
+      <h1>${esc(name)}</h1>
+      <p>${esc(description)}</p>
+      <a class="btn primary" data-action="view-team" href="#profesionales">Ver profesionales ${ico('chev')}</a>
+    </section>
+    <div class="market-grid catalog-scope">
+      <section class="panel"><h2>Capacidades del oficio</h2><p>${esc(capabilities)}</p></section>
+      <section class="panel"><h2>Experiencia del equipo</h2><p id="group-experience" class="note" aria-live="polite">Consultando las fichas publicadas…</p></section>
+    </div>
+    <section aria-labelledby="profesionales"><h2 id="profesionales" tabindex="-1">Profesionales de ${esc(name.toLocaleLowerCase('es-EC'))}</h2>
+      <div id="group-directory" class="market-grid" aria-live="polite"></div>
+    </section>
+  </div>`);
+  const directory = $('#group-directory');
+  const experience = $('#group-experience');
+  const loadTeam = async () => {
+    directory.textContent = 'Cargando profesionales…';
+    experience.textContent = 'Consultando las fichas publicadas…';
+    try {
+      if (!await ready) throw appError('service_unavailable');
+      const people = await rpc('market_group_directory',{p_categories:offices,p_services:ids});
+      if (!directory.isConnected) return;
+      const years = people.map(person => person.experience_years).filter(value => value > 0);
+      if (years.length) {
+        const least = Math.min(...years), most = Math.max(...years);
+        const range = least === most ? `${most} ${most === 1 ? 'año' : 'años'}` : `de ${least} a ${most} años`;
+        experience.textContent = `Las fichas que declaran experiencia registran ${range} en su oficio. Revisa la trayectoria de cada profesional en su perfil.`;
+      } else {
+        experience.textContent = 'Aún no hay experiencia publicada para este oficio.';
+      }
+      directory.innerHTML = people.length ? people.map(person => providerCard(person,id)).join('')
+        : '<div class="panel"><p>Todavía no hay profesionales publicados para este servicio.</p><a class="btn secondary" href="./#servicios">Explorar otros servicios</a></div>';
+    } catch {
+      if (!directory.isConnected) return;
+      experience.textContent = 'Por ahora no pudimos consultar la experiencia del equipo.';
+      directory.innerHTML = '<div class="panel"><p>No pudimos cargar los profesionales.</p><button class="btn secondary" type="button">Reintentar</button></div>';
+      directory.querySelector('button').addEventListener('click',loadTeam);
+    }
+  };
+  loadTeam();
+  if (focusTeam) scrollToTeam();
 }
 
-async function showCategory(id) {
-  const category = categoryOf(id);
-  if (!category) return showHome();
-  display('catalog', `<section class="customer-view">${backHome()}<h1>${esc(category.name)}</h1><p>${esc(category.description)}</p>
-    <div class="market-grid">${services.filter(item => item.category_id === id).map(serviceCard).join('')}</div>
-    <h2 class="market-section-title">Profesionales</h2><div class="market-grid" id="market-providers" aria-live="polite">Cargando profesionales…</div></section>`);
-  const list = $('#market-providers');
-  try {
-    const people = await rpc('market_directory', { p_category: id });
-    list.innerHTML = people.map(person => providerCard(person)).join('') ||
-      '<p class="note">Todavía no hay perfiles públicos para este oficio.</p>';
-  } catch (error) { list.textContent = error.message; }
+function scrollToTeam() {
+  const heading = $('#profesionales');
+  if (!heading) return;
+  history.replaceState(null,'','#profesionales');
+  heading.focus({preventScroll:true});
+  heading.scrollIntoView({block:'start'});
 }
 
 function infoList(lines, emptyText) {
@@ -326,7 +368,6 @@ function providerAvatar(person) {
 }
 
 function providerFacts(person) {
-  if (person.example) return `<p class="note">EJEMPLO – DESARROLLO · ${esc(person.experience_years)} años de experiencia ficticia · ${esc(person.example_score)}/5 ilustrativo</p>`;
   const score = person.rating == null || !person.review_count ? 'Sin calificaciones publicadas' :
     `${new Intl.NumberFormat('es-EC',{maximumFractionDigits:1}).format(person.rating)}/5 · ${person.review_count} ${person.review_count === 1 ? 'reseña' : 'reseñas'}`;
   const years = person.experience_years > 0 ? `${person.experience_years} ${person.experience_years === 1 ? 'año' : 'años'} de experiencia` : 'Experiencia por confirmar';
@@ -344,73 +385,45 @@ function providerCard(person, origin) {
   </article>`;
 }
 
-async function showServicePage(id) {
-  const service = services.find(item => item.id === id);
-  if (!service) {
-    display('service-detail', `<section class="customer-view">${backHome()}
-      <h1>${catalogState === 'error' ? 'El catálogo no está disponible por ahora' : 'Servicio no disponible'}</h1>
-      <p>Vuelve al inicio para consultar otros servicios.</p></section>`);
-    return;
-  }
-  document.title = `${service.name} · A Punto`;
-  const kind = categoryOf(service.category_id);
-  const related = services.filter(item => item.id !== service.id && item.category_id === service.category_id).slice(0,8);
-  display('service-detail', `<div class="customer-view catalog-detail">
-    <a class="btn ghost customer-back" href="./#servicios">${ico('back')} Ver servicios</a>
-    <section class="panel catalog-service-intro">
-      ${kind ? `<p class="note">${esc(kind.name)}</p>` : ''}
-      <h1>${esc(service.name)}</h1>
-      ${service.example ? '<p class="notice">EJEMPLO – DESARROLLO. Este servicio es de muestra y no admite reservas.</p>' :
-        canRequest(service) ? serviceFacts(service) : `<p>${esc(service.description)}</p><p class="note">Contratación y precio por confirmar.</p>`}
-      ${canRequest(service) ? `<div class="actions">${serviceModes(service).map(mode => `<button class="btn primary" type="button"
-        data-action="request-service" data-mode="${esc(mode)}" data-id="${esc(service.id)}">${esc(modes[mode])}</button>`).join('')}</div>` : ''}
-    </section>
-    <div class="market-grid catalog-scope">
-      <section class="panel"><h2>Qué se puede hacer</h2>${infoList(textLines(service.included_work),service.description || 'Alcance detallado pendiente de publicación.')}</section>
-      <section class="panel"><h2>Qué queda fuera</h2>${infoList(textLines(service.excluded_work),'Exclusiones pendientes de publicación.')}</section>
-    </div>
-    <section aria-labelledby="service-professionals"><h2 id="service-professionals">${service.example ? 'Perfiles ficticios de muestra' : 'Profesionales para este servicio'}</h2>
-      <div id="service-providers" class="market-grid" aria-live="polite"><p class="note">Cargando profesionales…</p></div></section>
-    ${related.length ? `<section class="panel"><h2>Otros servicios de ${esc(kind?.name || 'este oficio')}</h2>
-      <ul class="catalog-info-list">${related.map(item => `<li><a href="${servicePage(item.id)}">${esc(item.name)}</a></li>`).join('')}</ul></section>` : ''}
-  </div>`);
-  const list = $('#service-providers');
-  try {
-    await ready;
-    const people = await rpc(service.example ? 'market_example_workers' : 'market_service_directory',{p_service_id:id});
-    list.innerHTML = people.map(person => providerCard(person,id)).join('') ||
-      (service.example ? '<p class="note">No hay perfiles de muestra para este servicio.</p>' : '<p class="note">Todavía no hay profesionales con una ficha pública para este servicio.</p>');
-  } catch { list.textContent = 'No pudimos cargar los profesionales. Vuelve a abrir esta página para reintentar.'; }
-}
-
 async function showPublicProvider(id, origin) {
-  display('professional', `<section class="customer-view">${backHome()}<div id="provider-public" aria-live="polite">Cargando perfil…</div></section>`);
+  const parent = catalogGroups.find(group => group[0] === origin);
+  display('professional', `<section class="customer-view catalog-detail">
+    <a class="btn ghost customer-back" href="${parent ? groupPage(origin,'#profesionales') : './#servicios'}">${ico('back')} ${parent ? 'Volver a '+esc(parent[1]) : 'Todos los servicios'}</a>
+    <div id="provider-public" aria-live="polite">Cargando perfil…</div>
+  </section>`);
   const panel = $('#provider-public');
   try {
     if (!validTrackingToken.test(id)) { panel.innerHTML = '<h1>Perfil no disponible</h1>'; return; }
-    const examples = CONFIG.CATALOG_EXAMPLES ? await rpc('market_example_workers',{p_worker_id:id}) : [];
-    const [person] = examples.length ? examples : await rpc('market_directory', { p_provider: id });
+    const [person] = await rpc('market_directory', { p_provider:id });
     if (!person) { panel.innerHTML = '<h1>Perfil no disponible</h1><p>Esta ficha ya no está publicada.</p>'; return; }
     if (!panel.isConnected) return;
     document.title = `${person.name} · A Punto`;
     const offered = services.filter(service => (person.service_ids ?? []).includes(service.id));
+    const bookable = offered.filter(service => canRequest(service) && serviceModes(service).includes('agendado'));
+    const orderLink = service => `./?servicio=${encodeURIComponent(service.id)}&amp;profesional=${encodeURIComponent(id)}&amp;modalidad=agendado`;
     const coverage = (person.coverage ?? []).map(key => zones.find(zone => zone.id === key)?.name).filter(Boolean);
     panel.classList.add('catalog-detail');
-    panel.innerHTML = `${origin ? `<a class="btn ghost customer-back" href="${servicePage(origin)}">${ico('back')} Volver al servicio</a>` : ''}
-      <article class="panel market-profile catalog-provider-header">${providerAvatar(person)}
-      <div><h1>${esc(person.name)}</h1><p>${esc(categoryOf(person.category_id)?.name || '')}</p>${providerFacts(person)}
-      ${person.example ? '<p class="note">Perfil ficticio. Reservas cerradas.</p>' : `<p class="note">${coverage.length ? 'Cobertura: '+esc(coverage.join(', ')) : 'Cobertura por confirmar'}</p>`}
-      ${customerProfile && !person.example ? `<button class="btn secondary" data-action="favorite" data-id="${esc(id)}">Alternar favorito</button><p id="favorite-result" role="status"></p>` : ''}</div></article>
-      <section class="panel"><h2>Sobre el profesional</h2><p class="catalog-bio">${esc(person.bio || 'Biografía pendiente de publicación.')}</p></section>
-      <section><h2>Servicios que realiza</h2><div class="market-grid">${offered.map(service =>
-        `<article class="panel"><h3>${esc(service.name)}</h3><div class="actions"><a class="btn secondary" href="${servicePage(service.id)}">Ver servicio</a>
-          ${canRequest(service) && serviceModes(service).includes('agendado') ? `<a class="btn primary"
-          href="?servicio=${encodeURIComponent(service.id)}&amp;profesional=${encodeURIComponent(id)}">Reservar</a>` : ''}</div></article>`).join('') || '<p class="note">Sin servicios publicados.</p>'}</div></section>
+    panel.innerHTML = `<article class="panel market-profile catalog-provider-header">${providerAvatar(person)}
+      <div><h1 tabindex="-1">${esc(person.name)}</h1><p>${esc(categoryOf(person.category_id)?.name || parent?.[1] || '')}</p>${providerFacts(person)}
+      ${coverage.length ? `<p class="note">Atiende en ${esc(coverage.join(', '))}</p>` : ''}
+      <div class="actions">
+      ${bookable.length === 1 ? `<a class="btn primary" href="${orderLink(bookable[0])}">Agendar visita</a>` :
+        bookable.length > 1 ? '<a class="btn primary" href="#agenda-profesional" data-action="provider-agenda">Ver opciones de agenda</a>' :
+        '<p class="note">Agenda en línea sin disponibilidad por ahora.</p>'}
+      ${customerProfile ? `<button class="btn secondary" data-action="favorite" data-id="${esc(id)}">Guardar perfil</button><p id="favorite-result" role="status"></p>` : ''}
+      </div></div></article>
+      <section class="panel"><h2>Sobre el profesional</h2><p class="catalog-bio">${esc(person.bio || 'Información por publicar.')}</p></section>
+      <section class="panel"><h2>Trayectoria</h2><p class="catalog-bio">${esc(person.experience_summary || 'Todavía no hay detalles de la trayectoria.')}</p></section>
       <section class="panel"><h2>Referencias</h2>${infoList(textLines(person.public_references),'Sin referencias publicadas.')}</section>
-      ${person.example ? '' : `<section><h2>Portafolio y reseñas</h2><div class="market-grid">${[...(person.portfolio ?? []),...(person.reviews ?? [])].map(entry =>
-        `<article class="panel"><h3>${esc(entry.title ?? `${entry.rating} de 5`)}</h3><p>${esc(entry.detail)}</p>
-          ${entry.photo ? `<img class="market-portfolio-image" data-portfolio="${esc(entry.photo)}" alt="${esc(entry.title)}" hidden>` : ''}</article>`).join('') ||
-        '<p class="note">Todavía no hay publicaciones.</p>'}</div></section>`}`;
+      <section class="panel"><h2>Reseñas de clientes</h2>
+        ${person.reviews?.length ? `<ul class="market-items">${person.reviews.map(review => `<li><strong>${esc(review.rating)}/5</strong><p>${esc(review.detail)}</p></li>`).join('')}</ul>` :
+          '<p class="note">Este profesional aún no tiene reseñas publicadas.</p>'}</section>
+      ${person.portfolio?.length ? `<section><h2>Trabajos anteriores</h2><div class="market-grid">${person.portfolio.map(entry =>
+        `<article class="panel"><h3>${esc(entry.title)}</h3><p>${esc(entry.detail)}</p>
+          ${entry.photo ? `<img class="market-portfolio-image" data-portfolio="${esc(entry.photo)}" alt="${esc(entry.title)}" hidden>` : ''}</article>`).join('')}</div></section>` : ''}
+      ${bookable.length > 1 ? `<section class="panel"><h2 id="agenda-profesional" tabindex="-1">Agenda de ${esc(person.name)}</h2>
+        <div class="actions">${bookable.map(service => `<a class="btn secondary" href="${orderLink(service)}">${esc(service.name)}</a>`).join('')}</div></section>` : ''}`;
+    panel.querySelector('h1').focus({preventScroll:true});
     for (const photo of panel.querySelectorAll('[data-portfolio]')) {
       sb.storage.from('market-media').createSignedUrl(photo.dataset.portfolio,120).then(({data})=>{
         if (data?.signedUrl) { photo.src=data.signedUrl; photo.hidden=false; }
@@ -454,6 +467,13 @@ function serviceFacts(service) {
 }
 
 function serviceForm() {
+  if (draft.providerId) return `<h1 id="request-title">Agendar con ${esc(draft.providerName)}</h1>
+    <form id="request-form" data-form="service">
+      <h2>${esc(activeService().name)}</h2>
+      ${serviceFacts(activeService())}
+      <div class="actions"><button class="btn primary" type="submit">Continuar</button>
+        <a class="btn secondary" href="${profilePage(draft.providerId)}">Volver al perfil</a></div>
+    </form>`;
   const available = categories.filter(category => services.some(service => canRequest(service) && service.category_id === category.id && serviceModes(service).includes(draft.mode)));
   const matching = draftServices();
   return `<h1 id="request-title">Elige el servicio</h1>
@@ -465,11 +485,11 @@ function serviceForm() {
       </fieldset>
       ${draft.mode === 'cotizacion' ? '<p class="note">Envía una foto y una descripción. El equipo de A Punto revisará la solicitud y coordinará la cotización contigo.</p>' : ''}
       ${available.length ? '' : '<p class="notice">Esta modalidad todavía no tiene servicios disponibles.</p>' + helpLink(modes[draft.mode])}
-      <label class="field"><span>Oficio</span><select name="category" required>
+      <label class="field"><span id="request-category-label">Oficio</span><select name="category" aria-labelledby="request-category-label" required>
         ${serviceOptions(available, draft.categoryId, 'Selecciona un oficio')}
       </select></label>
-      <label class="field"><span>${draft.mode === 'emergencia' ? 'Tipo de emergencia' : 'Servicio'}</span>
-        <select name="service" required ${matching.length ? '' : 'disabled'}>
+      <label class="field"><span id="request-service-label">${draft.mode === 'emergencia' ? 'Tipo de emergencia' : 'Servicio'}</span>
+        <select name="service" aria-labelledby="request-service-label" required ${matching.length ? '' : 'disabled'}>
           ${serviceOptions(matching, draft.serviceId, 'Selecciona un servicio')}
         </select>
       </label>
@@ -972,6 +992,8 @@ function orderCard(order) {
     </div>
     <div class="actions">
       ${order.status === 'nuevo' && order.payment_status === 'pendiente' ? `<button type="button" class="btn secondary" data-action="cancel-order" data-id="${esc(order.id)}">Cancelar pedido</button>` : ''}
+      ${order.status === 'completado' && order.payment_status === 'pagado_al_profesional' && order.provider_id ?
+        `<a class="btn secondary" href="workspace.html?pedido=${encodeURIComponent(order.id)}">Calificar al profesional</a>` : ''}
       ${support ? `<a class="btn secondary" href="${esc(support)}" target="_blank" rel="noopener noreferrer">${ico('chat')} WhatsApp</a>` : ''}
     </div>
   </article>`;
@@ -992,7 +1014,7 @@ async function showOrders() {
   </div>`);
   const list = $('#customer-orders');
   const { data, error } = await sb.from('orders')
-    .select('id,ref,is_emergency,status,payment_status,address,scheduled_at,created_at,total_amount,price,services(name)')
+    .select('id,ref,provider_id,is_emergency,status,payment_status,address,scheduled_at,created_at,total_amount,price,services(name)')
     .eq('user_id', customerProfile.id).order('created_at', { ascending: false }).limit(50);
   if ($('#customer-orders') !== list) return;
   if (error) {
@@ -1103,7 +1125,7 @@ document.addEventListener('click', event => {
   const control = event.target.closest('[data-action]');
   if (!control) return;
   const action = control.dataset.action;
-  if (action === 'home-section' && (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)) return;
+  if (control.matches('a') && (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)) return;
   event.preventDefault();
   if (view === 'request' && (draft?.submitting || (draft?.busy && draft.quote))) return;
   switch (action) {
@@ -1114,28 +1136,27 @@ document.addEventListener('click', event => {
     case 'schedule': begin('agendado'); break;
     case 'quote-request': begin('cotizacion'); break;
     case 'emergency': begin('emergencia'); break;
-    case 'pilot-category': showPilotCategory(control.dataset.id); break;
+    case 'view-team': scrollToTeam(); break;
+    case 'provider-agenda': {
+      const agenda = $('#agenda-profesional');
+      agenda?.focus({preventScroll:true});
+      agenda?.scrollIntoView({block:'start'});
+      break;
+    }
+    case 'favorite': {
+      const message=$('#favorite-result');
+      control.disabled=true;
+      marketAction('favorito',null,{title:'Perfil guardado',data:{provider_id:control.dataset.id}})
+        .then(()=>{message.textContent='Perfil guardado en Mi espacio.';}).catch(error=>{message.textContent=error.message;})
+        .finally(()=>{control.disabled=false;});
+      break;
+    }
     case 'search-suggestion': searchCatalog(control.dataset.query); break;
     case 'guest-extra-photo': showGuestExtraPhoto(control); break;
     case 'remove-photo': {
       saveDetails($('#request-form'));
       draft.photo = null;
       renderStep({ focus: false });
-      break;
-    }
-    case 'category': showCategory(control.dataset.id); break;
-    case 'request-service': {
-      const service = services.find(item => item.id === control.dataset.id);
-      if (service) begin(control.dataset.mode || serviceModes(service)[0], service.category_id, { serviceId: service.id });
-      break;
-    }
-    case 'public-provider': showPublicProvider(control.dataset.id); break;
-    case 'favorite': {
-      const message=$('#favorite-result');
-      control.disabled=true;
-      marketAction('favorito',null,{title:'Perfil guardado',data:{provider_id:control.dataset.id}})
-        .then(()=>{message.textContent='Favoritos actualizados.';}).catch(error=>{message.textContent=error.message;})
-        .finally(()=>{control.disabled=false;});
       break;
     }
     case 'back': back(); break;
@@ -1252,13 +1273,15 @@ async function startCustomer() {
   if (ref && token) {
     history.replaceState(null, '', location.pathname + location.search);
     showTracking(ref, token);
+  } else if (url.has('categoria') && !url.has('perfil')) {
+    showGroup(url.get('categoria'),location.hash==='#profesionales');
   } else if (url.has('detalle') || url.has('perfil')) {
     display('public-loading','<section class="customer-view"><p role="status">Cargando información…</p></section>',{focus:false});
   } else {
     const sharedQuery = url.get('buscar')?.trim();
     if (sharedQuery) searchCatalog(sharedQuery, { share: false, focus: false });
     else {
-      showHome({ focus: false });
+      showHome({ focus: false, preserveLocation:url.has('servicio') });
       if (['#servicios', '#como-funciona'].includes(location.hash)) openHomeSection(location.hash);
     }
   }
@@ -1286,13 +1309,36 @@ async function startCustomer() {
   await loadCatalog();
   if (view === 'public-loading') {
     if (url.has('perfil')) await showPublicProvider(url.get('perfil'),url.get('origen'));
-    else await showServicePage(url.get('detalle'));
+    else {
+      const oldService = services.find(service => service.id === url.get('detalle'));
+      const groupId = url.get('categoria') ?? (oldService ? groupsFor([oldService])[0]?.[0] : null);
+      showGroup(groupId,location.hash==='#profesionales');
+    }
     return;
   }
   if (!ref && view === 'home' && catalogState === 'loaded') {
     const service = services.find(item => item.id === url.get('servicio'));
-    if (service && canRequest(service)) begin(serviceModes(service)[0], service.category_id, { serviceId: service.id,
-      providerId: url.get('profesional') || '', address: url.get('direccion') || '', zone: url.get('sector') || '' });
+    if (service && canRequest(service)) {
+      const mode = url.get('modalidad');
+      const providerId = url.get('profesional');
+      let providerName = '';
+      if (providerId) {
+        try {
+          const [person] = validTrackingToken.test(providerId) ? await rpc('market_directory',{p_provider:providerId}) : [];
+          if (!person?.service_ids?.includes(service.id) || !serviceModes(service).includes('agendado')) throw appError('provider_unavailable');
+          providerName = person.name;
+        } catch {
+          if (view === 'home') display('catalog', `<section class="customer-view"><h1>Esta visita no está disponible</h1>
+            <p>Elige otro profesional para consultar su agenda.</p><a class="btn secondary" href="./#servicios">Ver servicios</a></section>`);
+          return;
+        }
+      }
+        if (view !== 'home') return;
+      begin(providerId ? 'agendado' : serviceModes(service).includes(mode) ? mode : serviceModes(service)[0], service.category_id, {
+        serviceId: service.id, providerId:providerId || '', providerName,
+        address: url.get('direccion') || '', zone: url.get('sector') || ''
+      });
+    }
   }
 }
 

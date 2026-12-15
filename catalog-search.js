@@ -8,6 +8,33 @@
     ['instalaciones', 'Instalaciones pequeñas', ['carpinteria-3','ele_luminaria']],
     ['auto', 'Auto en casa', ['det_basico','det_completo','auxilio-vial-1','mec_bateria','mec_general','mec_emergencia']],
   ];
+  const groupInfo = {
+    limpieza: {
+      categories:['limpieza'],
+      description:'Aseo, cuidado de superficies y limpieza de interiores en viviendas. Cada profesional indica su experiencia con distintos espacios y materiales.',
+      capabilities:'Evaluación del espacio, priorización de zonas y cuidado de acabados y superficies.',
+    },
+    plomeria: {
+      categories:['plomeria'],
+      description:'Revisión y mantenimiento de instalaciones de agua de uso doméstico, con atención a problemas accesibles y de alcance pequeño.',
+      capabilities:'Identificación de pérdidas, revisión de conexiones, detección de obstrucciones y comprobación del funcionamiento después de intervenir.',
+    },
+    electricidad: {
+      categories:['electricidad'],
+      description:'Revisión de puntos eléctricos domésticos y diagnóstico de fallas localizadas. El trabajo se define según el estado de la instalación y la acreditación necesaria.',
+      capabilities:'Evaluación del estado de conexiones y dispositivos, diagnóstico de fallas y comprobación del funcionamiento.',
+    },
+    instalaciones: {
+      categories:[],
+      description:'Montajes pequeños en el hogar que requieren fijación, nivelación y cuidado de las superficies.',
+      capabilities:'Revisión del soporte y del peso, selección del anclaje adecuado y comprobación del montaje.',
+    },
+    auto: {
+      categories:['detailing','auxilio-vial'],
+      description:'Cuidado y revisión básica del vehículo donde está estacionado, dentro del alcance que indica cada profesional.',
+      capabilities:'Evaluación visual, cuidado de superficies del vehículo e identificación de problemas que requieren atención de taller.',
+    },
+  };
   const exampleSections = [
     ['limpieza', [
       ['departamento','Limpieza de departamento','Barrer, trapear y limpiar superficies de habitaciones, cocina y baño.','Limpieza de vidrios exteriores.','aseo limpiar departamento casa'],
@@ -118,7 +145,7 @@
       .map(intent => intent.label)])].slice(0, 5);
   }
 
-  const catalog = { groups, pilotIds, search, suggestions, exampleServices, exampleGroups };
+  const catalog = { groups, groupInfo, pilotIds, search, suggestions, exampleServices, exampleGroups };
   if (typeof module !== 'undefined') module.exports = catalog;
   else global.A_PUNTO_SEARCH = catalog;
 })(globalThis);

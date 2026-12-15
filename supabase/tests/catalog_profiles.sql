@@ -15,7 +15,8 @@ values
 set local role authenticated;
 select set_config('request.jwt.claim.sub','e8000000-0000-4000-8000-000000000001',true);
 update public.providers set public_listing=true,service_ids='{plo-inspeccion}',experience_years=7,
-  public_references='Referencia autorizada de prueba',bio='Biografía de prueba',avatar='https://example.test/foto.jpg'
+  public_references='Referencia autorizada de prueba',bio='Biografía de prueba',avatar='https://example.test/foto.jpg',
+  experience_summary='Mantenimiento en edificios de prueba'
 where id='e8000000-0000-4000-8000-000000000011';
 update public.services set included_work='Revisión de instalaciones',excluded_work='Compra de repuestos'
 where id='plo-inspeccion';
@@ -54,12 +55,14 @@ do $$
 declare
   visible jsonb:=public.market_service_directory('plo-inspeccion');
   card jsonb;
+  team jsonb:=public.market_group_directory(array['plomeria'],array['plo-inspeccion']);
   page jsonb:=public.market_directory(p_provider=>'e8000000-0000-4000-8000-000000000011');
 begin
   select entry into strict card from jsonb_array_elements(visible) entry
     where entry->>'id' like 'e8000000-%';
   if card->>'id' <> 'e8000000-0000-4000-8000-000000000011'
     or card->>'bio'<>'Biografía de prueba' or card->>'experience_years'<>'7'
+    or card->>'experience_summary' is distinct from 'Mantenimiento en edificios de prueba'
     or card->>'public_references'<>'Referencia autorizada de prueba'
     or card->>'avatar'<>'https://example.test/foto.jpg'
     or (card->>'rating')::numeric is distinct from 4::numeric or card->>'review_count'<>'1'
@@ -68,6 +71,11 @@ begin
     or page#>>'{0,reviews,0,detail}' is distinct from 'Con pago'
     or jsonb_array_length(page#>'{0,reviews}')<>1
     or public.market_directory(p_provider=>'e8000000-0000-4000-8000-000000000012')<>'[]'::jsonb
+    or (select count(*) from jsonb_array_elements(team) e where e->>'id' like 'e8000000-%')<>2
+    or (select count(*) from jsonb_array_elements(public.market_group_directory('{}','{plo-inspeccion}')) e
+        where e->>'id' like 'e8000000-%')<>1
+    or exists(select from jsonb_array_elements(public.market_group_directory('{electricidad}','{}')) e
+        where e->>'id' like 'e8000000-%')
     or not exists (select from public.services where id='plo-inspeccion' and included_work='Revisión de instalaciones')
   then raise exception 'incorrect public profile'; end if;
 end $$;

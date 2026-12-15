@@ -42,6 +42,11 @@
 .catalog-info-list { list-style:disc; padding-inline-start:1.25rem; margin:.45rem 0; overflow-wrap:anywhere; }
 .catalog-info-list li + li { margin-top:.35rem; }
 .catalog-bio { white-space:pre-line; overflow-wrap:anywhere; }
+.group-intro { padding: clamp(1.25rem,4vw,2.4rem); }
+.group-intro > .btn { justify-self:start; }
+.group-intro > p { max-width:65ch; }
+.group-detail h2[id] { scroll-margin-top:6rem; }
+.catalog-provider-header .actions { margin-top:.75rem; }
 @media (max-width:440px) {
   .catalog-provider-header { flex-direction:column; }
 }

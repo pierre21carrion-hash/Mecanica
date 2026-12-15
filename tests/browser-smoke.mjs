@@ -61,10 +61,10 @@ const order={id:jobId,ref:'QT-BROWSER',service:booked.id,category_id:'plomeria',
 const listing={id:provider,profile_id:person,name:'Equipo de prueba',category_id:'plomeria',secondary_category_ids:[],coverage:['carolina'],
   bio:'Servicio a domicilio',weekly_days:[1,2,3,4,5,6],opens_at:'08:00',closes_at:'18:30',status:'verificado',public_listing:true,online:true,
   city:'Quito',zone:'La Carolina',base_rate:30,avatar:'https://example.test/foto.jpg',experience_years:7,
-  public_references:'Referencia autorizada de prueba',service_ids:[booked.id],rating:4.5,review_count:2};
-const exampleWorker={id:'19000000-0000-4000-8000-000000000000',name:'Perfil ficticio de prueba',bio:'Descripción ficticia',
-  service_ids:['ejemplo-plomeria-fuga'],experience_years:5,public_references:'Referencia ficticia',example_score:4.6,example:true};
+  public_references:'Referencia autorizada de prueba',service_ids:[booked.id],rating:4.5,review_count:2,
+  reviews:[{rating:5,detail:'Llegó a tiempo y explicó el trabajo.'}]};
 let examplesCleared = false;
+const customerReviews=[];
 
 const env={SUPABASE_URL:'http://127.0.0.1:4712',SUPABASE_ANON_KEY:'sb_publishable_browser_fixture'};
 const server=createServer(async (incoming,outgoing)=>{
@@ -97,6 +97,7 @@ const pages=[];
 
 async function open(role,width,path,whatsapp='593990000000',examples=false) {
   const page=await browser.newPage({viewport:{width,height:960}}); pages.push(page);
+  page.setDefaultTimeout(12000);
   page.on('pageerror',error=>exceptions.push(error.message));
   await page.route('https://fonts.googleapis.com/**',route=>route.abort());
   await page.route('https://fonts.gstatic.com/**',route=>route.abort());
@@ -113,7 +114,7 @@ async function open(role,width,path,whatsapp='593990000000',examples=false) {
     const payload=['POST','PATCH'].includes(route.request().method()) ? route.request().postDataJSON() : {};
     const user = { id:person,email:'account@example.test',aud:'authenticated',role:'authenticated' };
     const authToken = `eyJhbGciOiJIUzI1NiJ9.${Buffer.from(JSON.stringify({sub:person,exp:Math.floor(Date.now()/1000)+3600,role:'authenticated'})).toString('base64url')}.c2ln`;
-    const data={categories:[...categoryRows,cleaning],services:[service,booked,estimate],service_zones:zones,providers:[listing],orders:[order],market_activity:[],provider_service_rates:[],
+    const data={categories:[...categoryRows,cleaning],services:[service,booked,estimate],service_zones:zones,providers:[listing],orders:[order],market_activity:customerReviews,provider_service_rates:[],
       profiles:{id:person,full_name:'Persona de prueba',role:role || 'client',phone:'0991234567'},market_queue:{items:[order],total:1},market_metrics:{orders:1,volume:38,commission:6.84},
       market_opportunities:[],market_audit_order:[],market_action:{state:'aceptado'},market_set_rate:34,market_my_rating:4.7,market_settings:{commission_pct:18,cancellation_hours:2,search_radius_km:20,offer_seconds:120,offer_batch:3,match_order:'distancia'},
       market_price_preview:quote,market_available_slots:[{slot_at:`${appointment}T13:00:00Z`,available:true}]};
@@ -123,9 +124,15 @@ async function open(role,width,path,whatsapp='593990000000',examples=false) {
     if (endpoint==='market_directory') {
       data[endpoint]=listing.public_listing && payload.p_provider===listing.id ? [listing] : [];
     }
-    if (endpoint==='market_example_workers') {
-      const matches=exampleWorker.service_ids.includes(payload.p_service_id) || payload.p_worker_id===exampleWorker.id;
-      data[endpoint]=matches && !examplesCleared ? [exampleWorker] : [];
+    if (endpoint==='market_example_workers') throw new Error('The public category must not request fictional profiles');
+    if (endpoint==='market_group_directory') {
+      data[endpoint]=listing.public_listing && payload.p_categories?.includes(listing.category_id) ? [listing] : [];
+    }
+    if (endpoint==='market_action' && payload.p_action==='resena') {
+      assert.equal(role,'client');
+      assert.equal(payload.p_key,order.id);
+      assert.equal(payload.p_payload.amount,5);
+      customerReviews.push({id:jobId,order_id:order.id,owner_id:person,kind:'resena',state:'pendiente',amount:5});
     }
     if (endpoint==='market_clear_worker_cards') {
       assert.equal(role,'admin');
@@ -212,7 +219,7 @@ async function open(role,width,path,whatsapp='593990000000',examples=false) {
 
 try {
   const guest=await open(null,390,'','');
-  await guest.getByText('Selecciona un oficio para consultar sus servicios.').waitFor();
+  await guest.getByRole('link',{name:/Electricidad pequeña/}).waitFor();
   await guest.getByRole('link',{name:'Ver servicios',exact:true}).click();
   assert.equal(await guest.evaluate(()=>document.activeElement.id),'servicios');
   await guest.getByRole('button',{name:'Comparar propuestas',exact:true}).click();
@@ -226,7 +233,11 @@ try {
   await guest.getByRole('heading',{name:'Resultados para plomería'}).waitFor();
   assert.equal(new URL(guest.url()).searchParams.get('buscar'),'plomería');
   await guest.reload();
-  await guest.getByRole('button',{name:'Emergencia',exact:true}).click();
+  await guest.getByRole('link',{name:/Plomería pequeña/}).click();
+  await guest.getByRole('heading',{name:'Plomería pequeña',exact:true}).waitFor();
+  await guest.getByRole('link',{name:'Todos los servicios',exact:true}).click();
+  await guest.getByRole('button',{name:'Pedir asistencia urgente',exact:true}).click();
+  await guest.getByLabel('Oficio',{exact:true}).selectOption('plomeria');
   await guest.getByRole('button',{name:'Continuar',exact:true}).click();
   await guest.locator('[name=q_instalacion]').selectOption('Baño');
   await guest.locator('[name=q_llave]').selectOption('Sí');
@@ -277,7 +288,7 @@ try {
 
   async function submitGuest(mode) {
     const page=await open(null,390,'');
-    await page.getByText('Selecciona un oficio para consultar sus servicios.').waitFor();
+    await page.getByRole('link',{name:/Electricidad pequeña/}).waitFor();
     await page.getByRole('button',{name:mode==='agendado' ? 'Agendar servicio' : 'Comparar propuestas',exact:true}).first().click();
     if (mode==='agendado') await page.locator('[name=category]').selectOption('plomeria');
     else await page.locator('[name=category]').selectOption('limpieza');
@@ -377,25 +388,38 @@ try {
   await admin.getByRole('button',{name:/Equipo de prueba/}).click();
   await admin.getByLabel('Biografía',{exact:true}).fill('Experiencia en instalaciones de grifería.');
   await admin.getByLabel('Años de experiencia',{exact:true}).fill('8');
+  await admin.getByLabel('Dónde y en qué ha trabajado',{exact:true}).fill('Mantenimiento de viviendas y comercios.');
   await admin.getByLabel('Referencias públicas (una por línea)',{exact:true}).fill('Referencia publicada con permiso.');
   assert.equal(await admin.getByLabel('Instalación de grifería',{exact:true}).isChecked(),true);
   await admin.getByRole('button',{name:'Guardar profesional'}).click();
   await admin.getByText('Cambios guardados en Equipo de prueba.').waitFor();
 
-  const detail=await open(null,360,`?detalle=${booked.id}`,'');
-  await detail.getByRole('heading',{name:booked.name,exact:true}).waitFor();
-  await detail.getByText('Prueba de fugas',{exact:true}).waitFor();
-  await detail.getByText('Compra de la grifería',{exact:true}).waitFor();
+  const detail=await open(null,360,'?categoria=plomeria','',true);
+  await detail.getByRole('heading',{name:'Plomería pequeña',exact:true}).waitFor();
+  await detail.getByRole('heading',{name:'Capacidades del oficio'}).waitFor();
+  await detail.getByText(/registran 8 años/).waitFor();
+  await detail.getByRole('link',{name:'Ver profesionales',exact:true}).click();
+  assert.equal(await detail.evaluate(()=>document.activeElement.id),'profesionales');
+  assert.equal(await detail.getByRole('heading',{name:booked.name,exact:true}).count(),0);
+  assert.equal(await detail.getByText('EJEMPLO – DESARROLLO',{exact:false}).count(),0);
   await detail.getByText('Referencia publicada con permiso.',{exact:true}).waitFor();
   await detail.getByText(/8 años de experiencia · 4[,\.]5\/5 · 2 reseñas/).waitFor();
   assert.equal(await detail.getByRole('img',{name:'Foto de Equipo de prueba'}).getAttribute('src'),listing.avatar);
   await detail.getByRole('link',{name:'Ver perfil de Equipo de prueba'}).click();
   await detail.getByRole('heading',{name:'Equipo de prueba',exact:true}).waitFor();
   await detail.getByText('Experiencia en instalaciones de grifería.',{exact:true}).waitFor();
+  await detail.getByText('Mantenimiento de viviendas y comercios.',{exact:true}).waitFor();
+  await detail.getByText('Llegó a tiempo y explicó el trabajo.',{exact:true}).waitFor();
   await detail.reload();
   await detail.getByRole('heading',{name:'Equipo de prueba',exact:true}).waitFor();
-  await detail.getByRole('link',{name:'Volver al servicio'}).click();
-  await detail.getByRole('heading',{name:booked.name,exact:true}).waitFor();
+  await detail.getByRole('link',{name:'Volver a Plomería pequeña'}).click();
+  await detail.getByRole('heading',{name:'Plomería pequeña',exact:true}).waitFor();
+  assert.equal(new URL(detail.url()).hash,'#profesionales');
+  await detail.getByRole('link',{name:'Ver perfil de Equipo de prueba'}).click();
+  await detail.getByRole('link',{name:'Agendar visita',exact:true}).click();
+  await detail.getByRole('heading',{name:'Agendar con Equipo de prueba',exact:true}).waitFor();
+  await detail.getByRole('button',{name:'Continuar',exact:true}).click();
+  await detail.getByRole('heading',{name:'Cuéntanos qué necesitas',exact:true}).waitFor();
 
   await admin.getByRole('button',{name:'Agenda',exact:true}).click();
   await admin.getByRole('heading',{name:'Agenda de visitas'}).waitFor();
@@ -426,7 +450,6 @@ try {
     status:503,json:{code:'fixture_error'},headers:{'Access-Control-Allow-Origin':'*'},
   }));
   await offline.reload();
-  await offline.getByText('Por ahora no podemos consultar los servicios.',{exact:true}).waitFor();
   assert.equal(await offline.locator('.customer-category:not(:disabled)').count(),5);
   await offline.getByRole('searchbox').fill('plom');
   await offline.getByRole('button',{name:'plomero',exact:true}).waitFor();
@@ -445,14 +468,18 @@ try {
   await offline.getByRole('button',{name:'Reintentar solicitud'}).click();
   await offline.getByText('El servicio sigue sin estar disponible. Tus datos se conservan en este formulario.').waitFor();
   assert.equal(await offline.getByLabel('¿Qué necesitas resolver?').inputValue(),'Fuga de prueba');
-  const samples=await open(null,360,'','',true);
-  await samples.getByRole('button',{name:/Plomería pequeña/}).click();
-  assert.equal(await samples.getByRole('link',{name:/Ver detalles de/}).count(),5);
-  await samples.getByRole('link',{name:'Ver detalles de Revisión de fuga de agua'}).click();
-  await samples.getByText('Este servicio es de muestra y no admite reservas.',{exact:false}).waitFor();
-  await samples.getByRole('link',{name:'Ver perfil de Perfil ficticio de prueba'}).click();
-  await samples.getByText('Perfil ficticio. Reservas cerradas.',{exact:true}).waitFor();
-  assert.equal(await samples.getByRole('link',{name:'Reservar',exact:true}).count(),0);
+  const empty=await open(null,360,'?categoria=electricidad','');
+  await empty.getByText('Todavía no hay profesionales publicados para este servicio.').waitFor();
+  assert.equal(await empty.getByRole('link',{name:'Explorar otros servicios',exact:true}).isVisible(),true);
+  order.status='completado';
+  order.payment_status='pagado_al_profesional';
+  const review=await open('client',390,`workspace.html?pedido=${order.id}`,'');
+  await review.getByRole('button',{name:'Enviar reseña',exact:true}).waitFor();
+  assert.equal(await review.evaluate(()=>document.activeElement.name),'amount');
+  await review.getByLabel('Calificación',{exact:true}).selectOption('5');
+  await review.getByLabel('Comentario (opcional)',{exact:true}).fill('Llegó a tiempo.');
+  await review.getByRole('button',{name:'Enviar reseña',exact:true}).click();
+  await review.getByText('Ya enviaste una reseña por este trabajo.').waitFor();
   await admin.getByRole('button',{name:'Profesionales',exact:true}).click();
   admin.once('dialog',dialog=>dialog.dismiss());
   await admin.getByRole('button',{name:'Borrar todas las fichas'}).click();
@@ -460,8 +487,6 @@ try {
   admin.once('dialog',dialog=>dialog.accept('BORRAR FICHAS'));
   await admin.getByRole('button',{name:'Borrar todas las fichas'}).click();
   await admin.getByText('Fichas vaciadas: 1. Perfiles ficticios borrados: 1.',{exact:true}).waitFor();
-  await samples.reload();
-  await samples.getByRole('heading',{name:'Perfil no disponible',exact:true}).waitFor();
   for (const page of pages) assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
   assert.deepEqual(exceptions,[]);
   console.log(`Edge: pedidos ${localPg ? 'con API y PostgreSQL local' : 'con fixture HTTP'}, cuentas, recuperación, postulación, revisión y paneles por rol.`);

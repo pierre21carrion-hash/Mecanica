@@ -20,7 +20,7 @@ async function showTrustContent() {
     if (typeof value === 'string' && value.trim()) field.textContent = value.trim();
     else pending = true;
   }
-  trustStatus.textContent = pending ? 'Algunas condiciones del piloto todavía están pendientes de publicación.' : '';
+  trustStatus.textContent = pending ? 'Algunas condiciones del servicio todavía están pendientes de publicación.' : '';
 }
 
 showTrustContent().catch(() => {

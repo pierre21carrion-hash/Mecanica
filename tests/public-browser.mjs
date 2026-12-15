@@ -29,7 +29,7 @@ try {
   await page.route('https://fonts.gstatic.com/**', route => route.abort());
   await page.goto(base);
   await page.getByRole('link',{name:'Condiciones y privacidad'}).click();
-  await page.getByText('Algunas condiciones del piloto todavía están pendientes de publicación.').waitFor();
+  await page.getByText('Algunas condiciones del servicio todavía están pendientes de publicación.').waitFor();
   await page.getByText('Un extra pendiente queda fuera del total.',{exact:false}).waitFor();
   await page.getByText('Aviso de privacidad y canal para ejercer derechos',{exact:false}).waitFor();
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth),360);
