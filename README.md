@@ -1,5 +1,7 @@
 # A Punto · Servicios a domicilio en Quito
 
+Sitio web de A Punto · [a-punto-quito.vercel.app](https://a-punto-quito.vercel.app/)
+
 Para revisar el piloto, instala Node.js 24, ejecuta `npm ci` y después `npm run dev`. La portada, la búsqueda y la página 404 abren en `http://127.0.0.1:3000` incluso sin Supabase. El estado y las 14 comprobaciones están en [ESTADO.md](ESTADO.md).
 
 ### Completar la información del piloto
@@ -17,7 +19,7 @@ Para revisar el piloto, instala Node.js 24, ejecuta `npm ci` y después `npm run
 4. Define en `PILOT_SERVICE_IDS` los IDs de servicios con persona disponible, zona y precio revisados, separados por comas. Vacío muestra servicios reconocidos para consulta y reserva su contratación en la interfaz. Esta variable es pública y controla la presentación del catálogo.
 5. Con aprobación de Pierre, despliega la rama de trabajo como Preview. Comprueba allí el arranque, las rutas desconocidas y los flujos con cuentas y pedidos de prueba con `SUPPORT_WHATSAPP` vacío.
 
-Marketplace de oficios y servicios profesionales a domicilio en el Distrito Metropolitano de Quito. Evoluciona el prototipo Auto Asistencia e incluye reserva directa, propuestas comparables, emergencias, visitas técnicas y proyectos. El catálogo inicial reúne 41 oficios y 169 servicios de vehículos, hogar, construcción, técnicos especializados, tecnología y consultoría.
+Marketplace de oficios y servicios profesionales a domicilio en el Distrito Metropolitano de Quito. Incluye reserva directa, propuestas comparables, emergencias, visitas técnicas y proyectos. El catálogo inicial reúne 41 oficios y 169 servicios de vehículos, hogar, construcción, técnicos especializados, tecnología y consultoría.
 
 **Pagos: fuera del alcance de esta fase**. Los importes, comisiones y ganancias son estimaciones. Operaciones mantiene las banderas de cobro interno/manual y el cliente coordina el pago con el profesional.
 
@@ -100,10 +102,10 @@ La portada pública adapta la estructura visual de [Autofix, de codewithsadee](h
 4. En Vercel, selecciona **Other** y la carpeta raíz del proyecto. Define `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPPORT_WHATSAPP` y `DEFAULT_COMMISSION_PERCENT` por entorno. Apunta Preview a una base de pruebas. `vercel.json` construye y sirve `dist`, y monta `/api/orders` en Node.js. Para publicar desde el repositorio de GitHub, aplica los cambios a una rama de ese repositorio y despliega un Preview antes de promoverlo. [Configuración de compilación en Vercel](https://vercel.com/docs/builds/configure-a-build).
 5. Crea la cuenta administradora con el SQL de arranque local. Si quieres personalizar el correo de recuperación, copia [email-restablecer.html](email-restablecer.html) en **Authentication → Emails → Reset Password**.
 
-### Base existente de Auto Asistencia
+### Actualización de una base existente
 
 1. Respalda la base y practica la actualización en una copia. Verifica filas y precios de `profiles`, `services` y `orders`, así como cualquier modificación de esquema hecha fuera de los SQL del repositorio.
-2. Prepara el nuevo sitio en Preview con la copia de Supabase. Si ya tiene la versión marketplace de A Punto (`20261127000001`), aplica los SQL desde `20261127000002`, en orden. Si todavía tiene el esquema original o auditado de Auto Asistencia, aplica desde [20261127000001_marketplace.sql](supabase/migrations/20261127000001_marketplace.sql), en orden. `supabase/legacy/` conserva las migraciones históricas. Si usas la CLI, coteja `supabase migration list` contra las versiones y objetos realmente aplicados antes de empujar. [Reconciliar el historial de migraciones](https://supabase.com/docs/guides/deployment/database-migrations).
+2. Prepara el nuevo sitio en Preview con la copia de Supabase. Si ya tiene la versión marketplace de A Punto (`20261127000001`), aplica los SQL desde `20261127000002`, en orden. Si todavía usa el esquema anterior al marketplace, aplica desde [20261127000001_marketplace.sql](supabase/migrations/20261127000001_marketplace.sql), en orden. `supabase/legacy/` conserva las migraciones históricas. Si usas la CLI, coteja `supabase migration list` contra las versiones y objetos realmente aplicados antes de empujar. [Reconciliar el historial de migraciones](https://supabase.com/docs/guides/deployment/database-migrations).
 3. Verifica pedidos antiguos y nuevos en Preview. Para el corte en la base activa, pausa la recepción de pedidos durante la actualización. Aplica la migración y publica de inmediato la versión nueva. Las escrituras directas del sitio anterior pierden acceso al aplicar la migración.
 4. Comprueba emergencias, citas y panel antes de reanudar pedidos. Si el corte falla, conserva las escrituras suspendidas y corrige hacia adelante. Una restauración a partir del respaldo requiere conciliar los pedidos que llegaran después del respaldo.
 

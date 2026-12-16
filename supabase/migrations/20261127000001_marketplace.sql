@@ -1,4 +1,4 @@
--- Onboard the original or audited Auto Asistencia schema. Execute after the baseline on empty databases.
+-- Onboard the pre-marketplace schema. Execute after the baseline on empty databases.
 begin;
 
 create schema if not exists extensions;

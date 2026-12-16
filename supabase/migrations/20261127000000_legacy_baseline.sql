@@ -1,4 +1,4 @@
--- Baseline from Auto Asistencia. IF NOT EXISTS allows onboarding known legacy installs.
+-- Pre-marketplace baseline. IF NOT EXISTS allows onboarding known legacy installs.
 begin;
 create table if not exists public.profiles (
   id uuid primary key references auth.users on delete cascade,

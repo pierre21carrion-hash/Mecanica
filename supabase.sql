@@ -1,6 +1,6 @@
 -- Generated from the ordered files in supabase/migrations. Apply those or this bundle once on a fresh Supabase project.
 
--- Baseline from Auto Asistencia. IF NOT EXISTS allows onboarding known legacy installs.
+-- Pre-marketplace baseline. IF NOT EXISTS allows onboarding known legacy installs.
 begin;
 create table if not exists public.profiles (
   id uuid primary key references auth.users on delete cascade,
@@ -40,7 +40,7 @@ alter table public.services enable row level security;
 alter table public.orders enable row level security;
 revoke all on public.profiles, public.services, public.orders from public, anon, authenticated;
 commit;
--- Onboard the original or audited Auto Asistencia schema. Execute after the baseline on empty databases.
+-- Onboard the pre-marketplace schema. Execute after the baseline on empty databases.
 begin;
 
 create schema if not exists extensions;
